@@ -1,169 +1,191 @@
+mod config;
+mod llm;
 use anyhow::{Context, Error};
-use base64::Engine;
+use llm::{SetOfContentChunks, get_content_chunks, get_ffmpeg_command_from_chunks};
+use log::{info, warn};
 use reqwest::Client;
+use rss::{Channel, Item};
 use serde::Deserialize;
-use serde_json::{Value, json};
-use std::fmt::Write;
-use std::process::Command;
-use std::{env, path::Path};
+use std::io::BufReader;
+use std::{env, fs::File, path::Path};
+
+use crate::llm::ContentChunk;
+
+const MODEL: &str = "google/gemini-3.8-flash";
+const EFFORT: &str = "high";
+const AUDIO_PATH: &str =
+    "/Users/zach.wong/Downloads/Bloomberg_Surveillance_TV_November_25th_2026.mp3";
 
 #[tokio::main]
 async fn main() -> Result<(), Error> {
-    dotenvy::dotenv().ok();
-    const MODEL: &str = "google/gemini-3.8-flash";
-    const EFFORT: &str = "high";
-    const RESPONSES_API: &str = "https://openrouter.ai/api/v1/responses";
-    const AUDIO_PATH: &str =
-        "/Users/zach.wong/Downloads/Bloomberg_Surveillance_TV_November_25th_2026.mp3";
+    env_logger::init();
 
-    let llm_prompt: String = std::fs::read_to_string("islands_llm_prompt.txt")
-        .expect("You must include an llm prompt for Islands.");
+    let file = File::open("../../../reference/surveillance/reference.rss")?;
+    let feed = Channel::read_from(BufReader::new(file))?;
 
-    let openrouter_api_key: String =
-        env::var("OPENROUTER_API_KEY").expect("Openrouter API key not set in .env file.");
+    let filter = Filter {
+        mode: FilterMode::Any,
+        rules: vec![FilterRule {
+            field: FilterField::Title,
+            operator: FilterContains::None,
+            values: vec![
+                String::from("Bloomberg Surveillance TV"),
+                String::from("Single Best Idea"),
+                String::from("The Money Show"),
+            ],
+        }],
+    };
 
-    let audio_b64 = encode_audio_to_base64(Path::new(AUDIO_PATH))?;
+    let mut items_to_process: Vec<Item> = vec![];
+    for item in feed.items.iter().take(10) {
+        let title = item.title().unwrap_or("untitled");
+        info!("Retrieved item {title}");
+        let description = item.description().unwrap_or("Item has no description.");
+        info!("Retrieved item {title} with description {description}.");
 
-    let input_items = json!({
-            "role": "user",
-            "content": [
-                {"type": "input_text", "text": llm_prompt},
-                {
-                    "type": "input_audio",
-                    "input_audio": {"data": audio_b64, "format": "mp3"},
-                },
-            ]
-    });
+        let mut keep_item = false;
+        for rule in filter.rules.iter() {
+            let text = match rule.field {
+                FilterField::Title => title,
+                FilterField::Description => description,
+            };
+            for (i, v) in rule.values.iter().enumerate() {
+                if text.contains(v) {
+                    match rule.operator {
+                        // if our rule is match ANY value, we keep the item
+                        FilterContains::Any => {
+                            keep_item = true;
+                            break;
+                        }
+                        // if our rule is match NONE of the values, we do NOT keep the item
+                        FilterContains::None => {
+                            keep_item = false;
+                            break;
+                        }
+                        // if our rule is match ALL of the values, we continue pessimistically until
+                        // the final rule is matched.
+                        FilterContains::All => {
+                            if i == rule.values.len() - 1 {
+                                keep_item = true;
+                            }
+                        }
+                    }
+                } else {
+                    match rule.operator {
+                        // if the text does NOT match, then we immediately break if we need to match
+                        // ALL values
+                        FilterContains::All => {
+                            keep_item = false;
+                            break;
+                        }
+                        // otherwise we keep going and test the other rules
+                        _ => {}
+                    }
+                }
+            }
+            // we can have multiple rules.
+            match filter.mode {
+                // if we're trying to match ANY rule and we've done so, we
+                // keep the item.
+                FilterMode::Any => {
+                    if keep_item {
+                        break;
+                    }
+                }
+                // if we're trying to match ALL rules and the latest rule has not passed then we
+                // break with keep_item = false.
+                FilterMode::All => {
+                    if !keep_item {
+                        break;
+                    }
+                }
+            }
+        }
 
-    let islands_schema: Value = serde_json::from_str(include_str!("islands_llm_schema.json"))?;
+        if keep_item {
+            items_to_process.push(item.clone());
+        } else {
+            continue;
+        }
 
-    let payload = json!({
-        "model": MODEL,
-        "reasoning": {
-            "effort": EFFORT,
-        },
-        "input": [input_items],
-        "text": islands_schema
-    });
+        // Stopped here 11/28 8 PM ET.
+        let Some(enclosure) = item.enclosure() else {
+            warn!("Skipping {title} because it did not have an enclosure.");
+            continue;
+        };
+        if !enclosure.mime_type().eq_ignore_ascii_case("audio/mpeg") {
+            warn!(
+                "Item {title} declared a media type of {}",
+                enclosure.mime_type()
+            );
+        };
 
-    let client = Client::builder().build()?;
+        let media_url = enclosure.url().trim();
+        if media_url.is_empty() {
+            warn!("Skipping {title} because its media url was empty.");
+            continue;
+        };
 
-    let response = client
-        .post(RESPONSES_API)
-        .bearer_auth(&openrouter_api_key)
-        .json(&payload)
-        .send()
-        .await?;
+        // Download URL
+    }
 
-    let full: OpenrouterFullResponse = response.json().await?;
-
-    let part: &OpenrouterMessageContent = full
-        .output
-        .iter()
-        .find(|m| m.r#type == "message" && m.role.as_deref() == Some("assistant"))
-        .and_then(|m| m.content.as_deref())
-        .and_then(|m| m.iter().find(|p| p.r#type == "output_text"))
-        .context("Response did not include an assistant message with output text.")?;
-
-    let islands: SetOfContentChunks = serde_json::from_str(&part.text)?;
-
-    println!("{:?}", islands);
-
-    // Why does this need to be mutable?
-    let mut command = get_ffmpeg_command_from_chunks(AUDIO_PATH, &islands.content_chunks, None)?;
-
-    let status = command.status()?;
-    anyhow::ensure!(status.success(), "ffmpeg exited with {status}");
+    // let client = Client::new();
+    // let islands =
+    //     get_content_chunks(&client, AUDIO_PATH, Some(MODEL), Some(EFFORT), None, None).await?;
+    // let islands = SetOfContentChunks {
+    //     content_chunks: vec![
+    //         ContentChunk {
+    //             start_seconds: 70,
+    //             end_seconds: 1000,
+    //         },
+    //         ContentChunk {
+    //             start_seconds: 1050,
+    //             end_seconds: 1600,
+    //         },
+    //     ],
+    // };
+    //
+    // let status =
+    //     get_ffmpeg_command_from_chunks(AUDIO_PATH, &islands.content_chunks, None)?.status()?;
+    // if !status.success() {
+    //     warn!("FFMPEG command for {AUDIO_PATH} failed with status code {status}.");
+    // }
+    // anyhow::ensure!(status.success(), "ffmpeg exited with {status}");
 
     Ok(())
 }
 
-fn encode_audio_to_base64(path: &Path) -> Result<String, Error> {
-    let file: Vec<u8> = std::fs::read(path)?;
-    Ok(base64::engine::general_purpose::STANDARD.encode(&file))
-}
-
-fn get_ffmpeg_command_from_chunks(
-    podcast_location: &str,
-    chunks: &[ContentChunk],
-    output_dir: Option<&Path>,
-) -> Result<Command, Error> {
-    let output_dir = output_dir.unwrap_or(Path::new("outputs/clean/"));
-
-    // We need to produce an ffmpeg argument for `-filter_complex` in the following form
-    // (as an example splitting then joining three segments):
-    //
-    // [0:a:0]asplit=3[a0][a1][a2];
-    // [a0]atrim=start=72:end=504,asetpts=PTS-STARTPTS[c0];
-    // [a1]atrim=start=609:end=1038,asetpts=PTS-STARTPTS[c1];
-    // [a2]atrim=start=1179:end=1546,asetpts=PTS-STARTPTS[c2];
-    // [c0][c1][c2]concat=n=3:v=0:a=1[out]
-    let num_chunks = chunks.len();
-
-    let mut filter_graph = format!("[0:a:0]asplit={num_chunks}");
-
-    for i in 0..num_chunks {
-        write!(filter_graph, "[a{i}]").unwrap();
-    }
-    write!(filter_graph, ";").unwrap();
-    for i in 0..num_chunks {
-        write!(
-            filter_graph,
-            "[a{i}]atrim=start={}:end={},asetpts=PTS-STARTPTS[c{i}];",
-            chunks[i].start_seconds, chunks[i].end_seconds
-        )
-        .expect(
-            "writing to string should succeed; indices of chunks all between 0..chunks.len(), range exclusive",
-        );
-    }
-    for i in 0..num_chunks {
-        write!(filter_graph, "[c{i}]").unwrap();
-    }
-    write!(filter_graph, "concat=n={num_chunks}:v=0:a=1[out]").unwrap();
-
-    // println!("{}", filter_graph);
-
-    std::fs::create_dir_all(output_dir)?;
-
-    let mut command = Command::new("ffmpeg");
-    command.args([
-        "-i",
-        podcast_location,
-        "-filter_complex",
-        &filter_graph,
-        "-map",
-        "[out]",
-    ]);
-    command.arg(output_dir.join("edited-podcast.mp3"));
-
-    Ok(command)
+#[derive(Deserialize, Debug)]
+pub struct Filter {
+    pub mode: FilterMode,
+    pub rules: Vec<FilterRule>,
 }
 
 #[derive(Deserialize, Debug)]
-pub struct OpenrouterFullResponse {
-    pub output: Vec<OpenrouterMessage>,
+#[serde(rename_all = "lowercase")]
+pub enum FilterMode {
+    All,
+    Any,
 }
 
 #[derive(Deserialize, Debug)]
-pub struct OpenrouterMessage {
-    pub r#type: String,
-    pub role: Option<String>,
-    pub content: Option<Vec<OpenrouterMessageContent>>,
+pub struct FilterRule {
+    pub field: FilterField,
+    pub operator: FilterContains,
+    pub values: Vec<String>,
 }
 
 #[derive(Deserialize, Debug)]
-pub struct OpenrouterMessageContent {
-    pub r#type: String,
-    pub text: String,
+#[serde(rename_all = "lowercase")]
+pub enum FilterField {
+    Title,
+    Description,
 }
 
 #[derive(Deserialize, Debug)]
-pub struct SetOfContentChunks {
-    pub content_chunks: Vec<ContentChunk>,
-}
-
-#[derive(Deserialize, Debug)]
-pub struct ContentChunk {
-    pub start_seconds: usize,
-    pub end_seconds: usize,
+#[serde(rename_all = "lowercase")]
+pub enum FilterContains {
+    Any,
+    None,
+    All,
 }

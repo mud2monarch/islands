@@ -10,11 +10,12 @@ mode = "all"
 
 # Filter rules enable text matching to a field in the RSS <item>
 # You can add multiple rules and define AND or OR behavior with the `filter.mode`
+# The values are CONTAINS, not EQUALS
 [[filter.rules]]
 # Fields: "title" or "description"
 field = "title"
-# Operators: "contains_any", "contains_none", "contains_all"
-operator = "contains_none"
+# Operators: "any", "none", "all"
+operator = "none"
 values = [
     "Bloomberg Surveillance TV",
     "Single Best Idea",
