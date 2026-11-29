@@ -1,12 +1,13 @@
 # Required: source podcast feed
 rss_url = "https://omny.fm/shows/bloomberg-surveillance/playlists/podcast.rss"
-# Optional
+# Optional, inclusive kept.
+# The program guarantees no fine-grained timezone treatment.
 start_date = 2026-06-27
 
 # Optional: Filter rules define items in the RSS feed to KEEP
 [filter]
 # Values: "all" (AND) or "any" (OR). Defines how to match to the filter rules.
-mode = "all"
+mode = "any"
 
 # Filter rules enable text matching to a field in the RSS <item>
 # You can add multiple rules and define AND or OR behavior with the `filter.mode`
@@ -15,9 +16,16 @@ mode = "all"
 # Fields: "title" or "description"
 field = "title"
 # Operators: "any", "none", "all"
-operator = "none"
+operator = "any"
 values = [
     "Bloomberg Surveillance TV",
+    "Instant Reaction:",
+]
+
+[[filter.rules]]
+field = "title"
+operator = "none"
+values = [
     "Single Best Idea",
     "Tom Keene",
     "The Money Show",
