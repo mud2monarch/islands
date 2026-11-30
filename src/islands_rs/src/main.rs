@@ -1,23 +1,17 @@
 mod config;
 mod llm;
 mod types;
-use crate::config::{
-    Filter, FilterContains, FilterField, FilterMode, FilterRule, PodcastConfig,
-    get_podcasts_from_toml,
-};
-use crate::llm::{ContentChunk, get_content_chunks, get_ffmpeg_command_from_chunks};
+use crate::config::get_podcasts_from_toml;
+use crate::llm::{get_content_chunks, get_ffmpeg_command_from_chunks};
 use crate::types::PodcastToProcess;
-use anyhow::{Context, Error};
-use llm::SetOfContentChunks;
+use anyhow::Error;
 use log::{info, warn};
 use reqwest::Client;
-use rss::{Channel, Item};
-use serde::Deserialize;
 use std::fs;
-use std::io::{BufReader, Write};
-use std::{env, fs::File, path::Path};
+use std::io::Write;
+use std::path::Path;
 
-const PODCAST_TOMLS_DIR: &str = "../../podcasts/";
+const PODCAST_TOMLS_DIR: &str = "tomls/";
 
 #[tokio::main]
 async fn main() -> Result<(), Error> {

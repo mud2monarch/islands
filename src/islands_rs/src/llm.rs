@@ -1,6 +1,6 @@
 use anyhow::{Context, Error};
 use base64::Engine;
-use log::{debug, info, warn};
+use log::{debug, info};
 use reqwest::Client;
 use serde::Deserialize;
 use serde_json::{Value, json};
