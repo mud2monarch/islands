@@ -11,8 +11,8 @@ use std::{env, path::Path};
 const RESPONSES_API: &str = "https://openrouter.ai/api/v1/responses";
 const MODEL: &str = "google/gemini-3.8-flash";
 const EFFORT: &str = "high";
-const PATH_TO_PROMPT: &str = "islands_llm_prompt.txt";
-const PATH_TO_LLM_SCHEMA: &str = "islands_llm_schema.json";
+const PATH_TO_PROMPT: &str = "src/islands_llm_prompt.txt";
+const PATH_TO_LLM_SCHEMA: &str = "src/islands_llm_schema.json";
 
 pub async fn get_content_chunks(
     client: &Client,
@@ -140,6 +140,7 @@ pub fn get_ffmpeg_command_from_chunks(
         .arg("-i")
         .arg(podcast_location)
         .args(["-filter_complex", &filter_graph, "-map", "[out]"])
+        .args(["-c:a", "libmp3lame", "-sample_fmt", "s32p"])
         .arg(output_filepath);
 
     debug!("Got command {:?}", command);

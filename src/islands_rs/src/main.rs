@@ -11,7 +11,7 @@ use std::fs;
 use std::io::Write;
 use std::path::Path;
 
-const PODCAST_TOMLS_DIR: &str = "tomls/";
+const PODCAST_TOMLS_DIR: &str = "src/tomls/";
 
 #[tokio::main]
 async fn main() -> Result<(), Error> {
@@ -41,10 +41,11 @@ async fn main() -> Result<(), Error> {
 
     for item in podcasts.iter() {
         info!("Processing podcast {}", item.rich_title);
+        let filename = format!("{}.mp3", &item.unique_id);
         // Download audio to input/{item.podcast.unique_id}/{item.unique_id}.mp3
         let input_dir = Path::new("input/").join(&item.podcast.unique_id);
         fs::create_dir_all(&input_dir)?;
-        let input_filepath = Path::new(&input_dir).join(&item.unique_id).join("mp3");
+        let input_filepath = input_dir.join(&filename);
 
         let mut response = client
             .get(&item.audio_url)
@@ -62,7 +63,7 @@ async fn main() -> Result<(), Error> {
 
         // Write new podcast to disk
         let output_dir = Path::new("output/").join(&item.podcast.unique_id);
-        let output_filepath = Path::new(&input_dir).join(&item.unique_id).join("mp3");
+        let output_filepath = output_dir.join(&filename);
         let status = get_ffmpeg_command_from_chunks(
             &input_filepath,
             &islands.content_chunks,

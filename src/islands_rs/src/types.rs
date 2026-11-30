@@ -5,7 +5,7 @@ pub struct PodcastToProcess {
     pub pub_date: DateTime<Local>,
     pub rich_title: String,
     pub podcast: Podcast,
-    // This should be {date}{title} with all whitespace removed
+    // This should be {date}{title}, lowercase, with all special characters and whitespace removed
     // While weak, this is treated as unique and used as a key for filesystems
     // Importantly, you should be able to derive the location of the
     //  1) audio file

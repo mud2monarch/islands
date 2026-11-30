@@ -42,10 +42,8 @@ pub async fn get_podcasts_from_toml(
     };
     let podcast_unique_id: String = config
         .rss_url
-        .trim()
         .to_ascii_lowercase()
         .chars()
-        .into_iter()
         .filter(|c| c.is_ascii_alphanumeric())
         .collect();
 
@@ -98,7 +96,7 @@ pub async fn get_podcasts_from_toml(
             // Item's date must be >= cutoff
             match pub_date.cmp(&cutoff_datetime) {
                 Ordering::Less => {
-                    info!(
+                    debug!(
                         "Skipping {title} because it was published before parsed cutoff of {cutoff_date}."
                     );
                     continue;
@@ -127,7 +125,7 @@ pub async fn get_podcasts_from_toml(
         let unique_id: String = format!("{}{title}", pub_date.to_rfc3339())
             .to_ascii_lowercase()
             .chars()
-            .filter(|c| !c.is_ascii_whitespace())
+            .filter(|c| c.is_ascii_alphanumeric())
             .collect();
 
         podcasts.push(PodcastToProcess {
@@ -203,10 +201,12 @@ fn filter_feed(feed: &Channel, filter: &Filter) -> Vec<Item> {
         };
 
         if keep_item {
-            debug!("Kept {}", item.title().unwrap_or("no title!"));
             items_to_process.push(item.clone());
         } else {
-            debug!("Rejected {}", item.title().unwrap_or("no title!"));
+            debug!(
+                "Skipping {} because of filter condition",
+                item.title().unwrap_or("no title!")
+            );
             continue;
         };
     }
