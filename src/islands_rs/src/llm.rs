@@ -1,6 +1,6 @@
 use anyhow::{Context, Error};
 use base64::Engine;
-use log::{info, warn};
+use log::{debug, info, warn};
 use reqwest::Client;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -9,22 +9,26 @@ use std::process::Command;
 use std::{env, path::Path};
 
 const RESPONSES_API: &str = "https://openrouter.ai/api/v1/responses";
+const MODEL: &str = "google/gemini-3.8-flash";
+const EFFORT: &str = "high";
+const PATH_TO_PROMPT: &str = "islands_llm_prompt.txt";
+const PATH_TO_LLM_SCHEMA: &str = "islands_llm_schema.json";
 
 pub async fn get_content_chunks(
     client: &Client,
-    path_to_audio_file: &str,
-    model: Option<&str>,
-    effort: Option<&str>,
-    path_to_prompt: Option<String>,
-    path_to_llm_schema: Option<&str>,
+    path_to_audio_file: &Path,
+    model_override: Option<&str>,
+    effort_override: Option<&str>,
+    path_to_prompt_override: Option<String>,
+    path_to_llm_schema_override: Option<&str>,
 ) -> Result<SetOfContentChunks, Error> {
     dotenvy::dotenv().ok();
     let openrouter_api_key: String =
         env::var("OPENROUTER_API_KEY").expect("Openrouter API key not set in .env file.");
 
-    let model = model.unwrap_or("google/gemini-3.8-flash");
-    let effort = effort.unwrap_or("high");
-    let llm_prompt = path_to_prompt.unwrap_or(std::fs::read_to_string("islands_llm_prompt.txt")?);
+    let model = model_override.unwrap_or(MODEL);
+    let effort = effort_override.unwrap_or(EFFORT);
+    let llm_prompt = path_to_prompt_override.unwrap_or(std::fs::read_to_string(PATH_TO_PROMPT)?);
 
     let audio_b64 = encode_audio_to_base64(Path::new(path_to_audio_file))?;
     let input_items = json!({
@@ -38,7 +42,7 @@ pub async fn get_content_chunks(
             ]
     });
 
-    let path_to_llm_schema = path_to_llm_schema.unwrap_or("islands_llm_schema.json");
+    let path_to_llm_schema = path_to_llm_schema_override.unwrap_or(PATH_TO_LLM_SCHEMA);
     let islands_schema: Value =
         serde_json::from_str(&std::fs::read_to_string(path_to_llm_schema)?)?;
 
@@ -51,7 +55,13 @@ pub async fn get_content_chunks(
         "text": islands_schema
     });
 
-    info!("Calling Openrouter with {model} on {effort} reasoning.");
+    info!(
+        "Calling Openrouter on {}",
+        path_to_audio_file
+            .to_str()
+            .context("path is not valid UTF-8")?
+    );
+    debug!("Calling Openrouter with {model} on {effort} reasoning.");
     let response = client
         .post(RESPONSES_API)
         .bearer_auth(&openrouter_api_key)
@@ -70,17 +80,29 @@ pub async fn get_content_chunks(
         .context("Response did not include an assistant message with output text.")?;
 
     let islands: SetOfContentChunks = serde_json::from_str(&part.text)?;
-    info!("Computed islands\n{}", islands);
+    debug!("Computed islands\n{}", islands);
 
     Ok(islands)
 }
 
+fn encode_audio_to_base64(path: &Path) -> Result<String, Error> {
+    let file: Vec<u8> = std::fs::read(path)?;
+    Ok(base64::engine::general_purpose::STANDARD.encode(&file))
+}
+
 pub fn get_ffmpeg_command_from_chunks(
-    podcast_location: &str,
+    podcast_location: &Path,
     chunks: &[ContentChunk],
-    output_dir: Option<&Path>,
+    output_dir: &Path,
+    output_filepath: &Path,
 ) -> Result<Command, Error> {
-    let output_dir = output_dir.unwrap_or(Path::new("outputs/clean/"));
+    info!(
+        "Producing FFMPEG command for {} with {} chunks.",
+        podcast_location
+            .to_str()
+            .context("path is not valid UTF-8")?,
+        chunks.len()
+    );
     std::fs::create_dir_all(output_dir)?;
 
     // We need to produce an ffmpeg argument for `-filter_complex` in the following form
@@ -111,25 +133,17 @@ pub fn get_ffmpeg_command_from_chunks(
         write!(filter_graph, "[c{i}]").unwrap();
     }
     write!(filter_graph, "concat=n={num_chunks}:v=0:a=1[out]").unwrap();
-    info!("Produced filter graph: {filter_graph}");
+    debug!("Produced filter graph: {filter_graph}");
 
     let mut command = Command::new("ffmpeg");
     command
-        .args([
-            "-i",
-            podcast_location,
-            "-filter_complex",
-            &filter_graph,
-            "-map",
-            "[out]",
-        ])
-        .arg(output_dir.join("edited-podcast.mp3"));
+        .arg("-i")
+        .arg(podcast_location)
+        .args(["-filter_complex", &filter_graph, "-map", "[out]"])
+        .arg(output_filepath);
 
+    debug!("Got command {:?}", command);
     Ok(command)
-}
-pub fn encode_audio_to_base64(path: &Path) -> Result<String, Error> {
-    let file: Vec<u8> = std::fs::read(path)?;
-    Ok(base64::engine::general_purpose::STANDARD.encode(&file))
 }
 
 #[derive(Deserialize, Debug)]

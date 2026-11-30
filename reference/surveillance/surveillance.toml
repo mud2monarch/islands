@@ -1,17 +1,16 @@
 # Required: source podcast feed
 rss_url = "https://omny.fm/shows/bloomberg-surveillance/playlists/podcast.rss"
 # Optional, inclusive kept.
-# The program guarantees no fine-grained timezone treatment.
-start_date = 2026-06-27
+# The program does not guarantee fine-grained timezone treatment.
+start_date = 2026-11-27
 
-# Optional: Filter rules define items in the RSS feed to KEEP
+# Optional. Filter rules define items in the RSS feed to KEEP
 [filter]
-# Values: "all" (AND) or "any" (OR). Defines how to match to the filter rules.
+# Values: "all" (AND) or "any" (OR). Describes interaction of multiple rules.
 mode = "any"
 
-# Filter rules enable text matching to a field in the RSS <item>
-# You can add multiple rules and define AND or OR behavior with the `filter.mode`
-# The values are CONTAINS, not EQUALS
+# Filter rules enable text comparison to a field in the RSS <item>
+# The comparison to values is CONTAINS, not EQUALS
 [[filter.rules]]
 # Fields: "title" or "description"
 field = "title"
@@ -31,3 +30,9 @@ values = [
     "The Money Show",
     "Bloomberg Money",
 ]
+
+# Therefore, the above rules and mode is akin to
+#
+#    WHERE COALESCE(title) LIKE ANY ('%Bloomberg Surveillance TV%', '%Instant Reaction:%')
+#       OR COALESCE(title) NOT LIKE ALL ('%Single Best Idea%', '%Tom Keene%',
+#                                        '%The Money Show%', '%Bloomberg Money%')
