@@ -3,7 +3,7 @@ mod llm;
 mod types;
 use crate::config::get_podcasts_from_toml;
 use crate::llm::{get_content_chunks, get_ffmpeg_command_from_chunks};
-use crate::types::PodcastToProcess;
+use crate::types::EpisodeToProcess;
 use anyhow::Error;
 use log::{info, warn};
 use reqwest::Client;
@@ -31,15 +31,15 @@ async fn main() -> Result<(), Error> {
         tomls.push(path);
     }
 
-    let mut podcasts: Vec<PodcastToProcess> = Vec::new();
+    let mut podcasts: Vec<EpisodeToProcess> = Vec::new();
     for path in tomls {
-        let podcasts_to_process: Vec<PodcastToProcess> =
+        let episodes_to_process: Vec<EpisodeToProcess> =
             get_podcasts_from_toml(&path, &client).await?;
 
-        podcasts.extend(podcasts_to_process);
+        podcasts.extend(episodes_to_process);
     }
 
-    for item in podcasts.iter() {
+    for item in &mut podcasts {
         info!("Processing podcast {}", item.rich_title);
         let filename = format!("{}.mp3", &item.unique_id);
         // Download audio to input/{item.podcast.unique_id}/{item.unique_id}.mp3

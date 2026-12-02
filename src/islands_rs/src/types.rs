@@ -1,6 +1,6 @@
 use chrono::{DateTime, Local};
 
-pub struct PodcastToProcess {
+pub struct EpisodeToProcess {
     pub audio_url: String,
     pub pub_date: DateTime<Local>,
     pub rich_title: String,
@@ -12,6 +12,16 @@ pub struct PodcastToProcess {
     //  2) new audio file
     // based on a combination of the podcast.unique_id and self.unique_id
     pub unique_id: String,
+    pub episode_status: EpisodeStatus,
+}
+
+pub enum EpisodeStatus {
+    Parsed,
+    Downloaded,
+    Llmed,
+    Ffmpeged,
+    Uploaded,
+    Published,
 }
 
 #[derive(Clone)]

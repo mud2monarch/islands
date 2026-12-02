@@ -7,12 +7,12 @@ use reqwest::Client;
 use rss::{Channel, Item};
 use serde::Deserialize;
 
-use crate::types::{Podcast, PodcastToProcess};
+use crate::types::{EpisodeStatus, EpisodeToProcess, Podcast};
 
 pub async fn get_podcasts_from_toml(
     path_to_toml: &Path,
     client: &Client,
-) -> Result<Vec<PodcastToProcess>, Error> {
+) -> Result<Vec<EpisodeToProcess>, Error> {
     info!(
         "Starting to parse TOML from {}",
         path_to_toml.to_str().context("path is not valid UTF-8")?
@@ -74,7 +74,7 @@ pub async fn get_podcasts_from_toml(
     };
 
     // Build list
-    let mut podcasts: Vec<PodcastToProcess> = vec![];
+    let mut podcasts: Vec<EpisodeToProcess> = vec![];
     for item in items_for_processing {
         let title = item.title().unwrap_or("no title!");
 
@@ -128,12 +128,13 @@ pub async fn get_podcasts_from_toml(
             .filter(|c| c.is_ascii_alphanumeric())
             .collect();
 
-        podcasts.push(PodcastToProcess {
+        podcasts.push(EpisodeToProcess {
             audio_url: media_url.to_string(),
             pub_date,
             rich_title: title.to_string(),
             podcast: podcast.clone(),
             unique_id,
+            episode_status: EpisodeStatus::Parsed,
         });
     }
 
