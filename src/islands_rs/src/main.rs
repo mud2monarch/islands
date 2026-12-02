@@ -1,9 +1,10 @@
 mod config;
+mod database;
 mod llm;
 mod types;
 use crate::config::get_podcasts_from_toml;
 use crate::llm::{get_content_chunks, get_ffmpeg_command_from_chunks};
-use crate::types::EpisodeToProcess;
+use crate::types::{EpisodeStatus, EpisodeToProcess};
 use anyhow::Error;
 use log::{info, warn};
 use reqwest::Client;
@@ -58,6 +59,8 @@ async fn main() -> Result<(), Error> {
             file.write_all(&chunk)?;
         }
 
+        item.episode_status = EpisodeStatus::Downloaded;
+
         // Call LLM on audio with no overrides
         let islands = get_content_chunks(&client, &input_filepath, None, None, None, None).await?;
 
@@ -76,8 +79,10 @@ async fn main() -> Result<(), Error> {
                 "FFMPEG exited with {status} for {} in podcast {}.",
                 item.unique_id, item.podcast.unique_id
             );
+        } else {
+            item.episode_status = EpisodeStatus::Processed;
+            info!("Successfully processed podcast {}", item.rich_title);
         }
-        info!("Finished processing podcast {}", item.rich_title);
     }
     Ok(())
 }

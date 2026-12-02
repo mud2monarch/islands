@@ -18,10 +18,23 @@ pub struct EpisodeToProcess {
 pub enum EpisodeStatus {
     Parsed,
     Downloaded,
-    Llmed,
-    Ffmpeged,
+    // I.e., processed via llm and also cut with ffmpeg
+    // Right now this is a big step because we don't write the llm results to disk
+    Processed,
     Uploaded,
     Published,
+}
+
+impl EpisodeStatus {
+    pub fn to_string(&self) -> String {
+        match &self {
+            Self::Parsed => String::from("Parsed"),
+            Self::Downloaded => String::from("Downloaded"),
+            Self::Processed => String::from("Processed"),
+            Self::Uploaded => String::from("Uploaded"),
+            Self::Published => String::from("Published"),
+        }
+    }
 }
 
 #[derive(Clone)]
