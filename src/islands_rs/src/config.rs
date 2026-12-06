@@ -5,14 +5,19 @@ use chrono::NaiveTime;
 use log::{debug, info, warn};
 use reqwest::Client;
 use rss::{Channel, Item};
+use rusqlite::Connection;
 use serde::Deserialize;
 
-use crate::types::{EpisodeStatus, EpisodeToProcess, Podcast};
+use crate::{
+    database,
+    types::{Episode, EpisodeStatus, Podcast},
+};
 
-pub async fn get_podcasts_from_toml(
+pub async fn get_episodes_from_toml(
     path_to_toml: &Path,
     client: &Client,
-) -> Result<Vec<EpisodeToProcess>, Error> {
+    conn: &Connection,
+) -> Result<Vec<Episode>, Error> {
     info!(
         "Starting to parse TOML from {}",
         path_to_toml.to_str().context("path is not valid UTF-8")?
@@ -29,7 +34,8 @@ pub async fn get_podcasts_from_toml(
         .await?;
     let feed = Channel::read_from(&body[..])?;
 
-    // Prepare podcast. Consider wrappping this in an abstraction.
+    // Prepare podcast. Consider wrappping this in a function.
+    let title = feed.title.to_string();
     let last_build_date = if let Some(last_build_date) = feed.last_build_date() {
         Some(chrono::DateTime::parse_from_rfc2822(last_build_date)?.with_timezone(&chrono::Local))
     } else {
@@ -40,21 +46,20 @@ pub async fn get_podcasts_from_toml(
     } else {
         None
     };
-    let podcast_unique_id: String = config
-        .rss_url
-        .to_ascii_lowercase()
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric())
-        .collect();
+    let podcast_unique_id = blake3::hash(config.rss_url.to_ascii_lowercase().as_bytes())
+        .to_hex()
+        .to_string();
+
+    database::create_podcast_uid(&conn, &podcast_unique_id, &title)?;
 
     let podcast = Podcast {
-        title: feed.title().to_string(),
+        title,
         description: feed.description().to_string(),
         link: feed.link().to_string(),
         last_build_date,
         image_url,
         rss_url: config.rss_url.clone(),
-        unique_id: podcast_unique_id,
+        uid: podcast_unique_id,
     };
 
     // Prepare items
@@ -74,12 +79,16 @@ pub async fn get_podcasts_from_toml(
     };
 
     // Build list
-    let mut podcasts: Vec<EpisodeToProcess> = vec![];
+    let mut episodes: Vec<Episode> = vec![];
     for item in items_for_processing {
-        let title = item.title().unwrap_or("no title!");
+        let rich_title = item.title().unwrap_or("no title!").to_string();
+        let description = item
+            .description()
+            .unwrap_or("no description! Processed by Islands.")
+            .to_string();
 
         let Some(pub_date_string) = item.pub_date() else {
-            warn!("Skipping {title} because no publication date found.");
+            warn!("Skipping {rich_title} because no publication date found.");
             continue;
         };
         let pub_date =
@@ -97,7 +106,7 @@ pub async fn get_podcasts_from_toml(
             match pub_date.cmp(&cutoff_datetime) {
                 Ordering::Less => {
                     debug!(
-                        "Skipping {title} because it was published before parsed cutoff of {cutoff_date}."
+                        "Skipping {rich_title} because it was published before parsed cutoff of {cutoff_date}."
                     );
                     continue;
                 }
@@ -107,43 +116,49 @@ pub async fn get_podcasts_from_toml(
 
         // Get all of the data needed for a PodcastToProcess
         let Some(enclosure) = item.enclosure() else {
-            warn!("Skipping {title} because it did not have an enclosure.");
+            warn!("Skipping {rich_title} because it did not have an enclosure.");
             continue;
         };
         if !enclosure.mime_type().eq_ignore_ascii_case("audio/mpeg") {
             warn!(
-                "Item {title} declared a media type of {}. Optimistically attempting to process.",
+                "Item {rich_title} declared a media type of {}. Optimistically attempting to process.",
                 enclosure.mime_type()
             );
         };
         let media_url = enclosure.url().trim();
         if media_url.is_empty() {
-            warn!("Skipping {title} because its media url was empty.");
+            warn!("Skipping {rich_title} because its media url was empty.");
             continue;
         };
 
-        let unique_id: String = format!("{}{title}", pub_date.to_rfc3339())
-            .to_ascii_lowercase()
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric())
-            .collect();
+        let uid: String = if let Some(uid) = item.guid() {
+            uid.value().to_owned()
+        } else {
+            let hash_input = format!("{}{rich_title}", pub_date.to_rfc3339()).to_ascii_lowercase();
+            blake3::hash(hash_input.as_bytes()).to_hex().to_string()
+        };
 
-        podcasts.push(EpisodeToProcess {
+        let episode = Episode {
             audio_url: media_url.to_string(),
             pub_date,
-            rich_title: title.to_string(),
+            uid,
+            rich_title,
+            description,
             podcast: podcast.clone(),
-            unique_id,
             episode_status: EpisodeStatus::Parsed,
-        });
+        };
+
+        let _ = database::create_episode(&conn, &episode);
+
+        episodes.push(episode);
     }
 
     info!(
         "Finished parsing {} with {} items",
         podcast.title,
-        podcasts.len()
+        episodes.len()
     );
-    Ok(podcasts)
+    Ok(episodes)
 }
 
 fn filter_feed(feed: &Channel, filter: &Filter) -> Vec<Item> {

@@ -1,17 +1,14 @@
 use chrono::{DateTime, Local};
 
-pub struct EpisodeToProcess {
+pub struct Episode {
     pub audio_url: String,
     pub pub_date: DateTime<Local>,
+    // The RSS <item.guid> if it exists. If not, the blake3_hash({pub_date}{rich_title})
+    // File locations use {podcast_uid}/{episode_uid}
+    pub uid: String,
     pub rich_title: String,
+    pub description: String,
     pub podcast: Podcast,
-    // This should be {date}{title}, lowercase, with all special characters and whitespace removed
-    // While weak, this is treated as unique and used as a key for filesystems
-    // Importantly, you should be able to derive the location of the
-    //  1) audio file
-    //  2) new audio file
-    // based on a combination of the podcast.unique_id and self.unique_id
-    pub unique_id: String,
     pub episode_status: EpisodeStatus,
 }
 
@@ -25,15 +22,17 @@ pub enum EpisodeStatus {
     Published,
 }
 
-impl EpisodeStatus {
-    pub fn to_string(&self) -> String {
-        match &self {
+impl std::fmt::Display for EpisodeStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let label = match self {
             Self::Parsed => String::from("Parsed"),
             Self::Downloaded => String::from("Downloaded"),
             Self::Processed => String::from("Processed"),
             Self::Uploaded => String::from("Uploaded"),
             Self::Published => String::from("Published"),
-        }
+        };
+
+        f.write_str(&label)
     }
 }
 
@@ -45,7 +44,6 @@ pub struct Podcast {
     pub last_build_date: Option<DateTime<Local>>,
     pub image_url: Option<String>,
     pub rss_url: String,
-    // This should be the rss url, lowercase, with all special characters and whitespace removed
-    // While weak, this is treated as unique and used as a key for filesystems
-    pub unique_id: String,
+    // This is blake3_hash(lower(rss_url))
+    pub uid: String,
 }
