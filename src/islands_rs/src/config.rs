@@ -10,14 +10,14 @@ use serde::Deserialize;
 
 use crate::{
     database,
-    types::{Episode, EpisodeStatus, Podcast},
+    types::{EpisodeForProcessing, EpisodeStatus, Podcast},
 };
 
 pub async fn get_episodes_from_toml(
     path_to_toml: &Path,
     client: &Client,
     conn: &Connection,
-) -> Result<Vec<Episode>, Error> {
+) -> Result<Vec<EpisodeForProcessing>, Error> {
     info!(
         "Starting to parse TOML from {}",
         path_to_toml.to_str().context("path is not valid UTF-8")?
@@ -79,7 +79,7 @@ pub async fn get_episodes_from_toml(
     };
 
     // Build list
-    let mut episodes: Vec<Episode> = vec![];
+    let mut episodes: Vec<EpisodeForProcessing> = vec![];
     for item in items_for_processing {
         let rich_title = item.title().unwrap_or("no title!").to_string();
         let description = item
@@ -138,7 +138,7 @@ pub async fn get_episodes_from_toml(
         };
         let episode_uid = blake3::hash(hash_input.as_bytes()).to_hex().to_string();
 
-        let episode = Episode {
+        let episode = EpisodeForProcessing {
             audio_url: media_url.to_string(),
             pub_date,
             episode_uid,
@@ -148,7 +148,7 @@ pub async fn get_episodes_from_toml(
             episode_status: EpisodeStatus::Parsed,
         };
 
-        let _ = database::create_episode(&conn, &episode);
+        database::create_episode(conn, &episode)?;
 
         episodes.push(episode);
     }

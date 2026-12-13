@@ -1,11 +1,12 @@
 mod config;
 mod database;
-mod llm;
+mod processing;
+mod rss;
 mod types;
 use crate::config::get_episodes_from_toml;
-use crate::database::{init_db, update_episode_status};
-use crate::llm::{get_content_chunks, get_ffmpeg_command_from_chunks};
-use crate::types::{Episode, EpisodeStatus};
+use crate::database::{init_db, mark_episode_uploaded, update_episode_status};
+use crate::processing::{get_content_chunks, get_ffmpeg_command_from_chunks};
+use crate::types::{EpisodeForProcessing, EpisodeStatus, generate_episode_object_key};
 use anyhow::{Context, Error};
 use aws_sdk_s3 as s3;
 use aws_sdk_s3::primitives::ByteStream;
@@ -61,16 +62,16 @@ async fn main() -> Result<(), Error> {
         tomls.push(path);
     }
 
-    let mut podcasts: Vec<Episode> = Vec::new();
+    let mut episodes: Vec<EpisodeForProcessing> = Vec::new();
     for path in tomls {
-        let episodes_to_process: Vec<Episode> =
+        let episodes_to_process: Vec<EpisodeForProcessing> =
             get_episodes_from_toml(&path, &client, &test_conn).await?;
 
-        podcasts.extend(episodes_to_process);
+        episodes.extend(episodes_to_process);
     }
 
-    for item in &mut podcasts {
-        info!("Processing podcast {}", item.rich_title);
+    for item in &mut episodes {
+        info!("Processing episode {}", item.rich_title);
         let filename = format!("{}.mp3", &item.episode_uid);
         // Download audio to input/{item.podcast.unique_id}/{item.unique_id}.mp3
         let input_dir = Path::new("input/").join(&item.podcast.uid);
@@ -88,7 +89,7 @@ async fn main() -> Result<(), Error> {
             file.write_all(&chunk)?;
         }
 
-        update_episode_status(&test_conn, &item.episode_uid, &EpisodeStatus::Downloaded)?;
+        update_episode_status(&test_conn, &EpisodeStatus::Downloaded, &item.episode_uid)?;
         item.episode_status = EpisodeStatus::Downloaded;
 
         // Call LLM on audio with no overrides
@@ -110,37 +111,39 @@ async fn main() -> Result<(), Error> {
                 "FFMPEG exited with {status} for {} in podcast {}.",
                 item.rich_title, item.podcast.title
             );
+            continue;
         } else {
-            update_episode_status(&test_conn, &item.episode_uid, &EpisodeStatus::Processed)?;
+            update_episode_status(&test_conn, &EpisodeStatus::Processed, &item.episode_uid)?;
             item.episode_status = EpisodeStatus::Processed;
 
             info!("Successfully processed podcast {}", item.rich_title);
             debug!("Saved podcast to {}", &output_filepath.display());
         }
 
+        let mp3_bytes_len = std::fs::metadata(&output_filepath)?.len();
+
         // Upload new podcast to R2
         let body = ByteStream::from_path(&output_filepath).await?;
+        // Use this key generator whenever uploading to r2 or downloading from r2
+        let object_key = generate_episode_object_key(&item.podcast.uid, &item.episode_uid);
+
         r2_client
             .put_object()
             .bucket(&r2_bucket_name)
-            .key(
-                output_filepath
-                    .to_str()
-                    .context("path is not valid UTF-8")?,
-            )
+            .key(&object_key)
             .body(body)
             .send()
             .await?;
 
-        update_episode_status(&test_conn, &item.episode_uid, &EpisodeStatus::Uploaded)?;
+        mark_episode_uploaded(&test_conn, &mp3_bytes_len, &item.episode_uid)?;
         item.episode_status = EpisodeStatus::Uploaded;
+
         info!(
             "Successfully saved podcast {} to R2 at {}",
-            item.rich_title,
-            output_filepath
-                .to_str()
-                .context("path is not valid UTF-8")?,
+            item.rich_title, object_key,
         );
     }
+
+    // Parse RSS
     Ok(())
 }

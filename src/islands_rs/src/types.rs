@@ -1,10 +1,11 @@
-use chrono::{DateTime, Local};
+use chrono::{DateTime, Local, NaiveDate};
 
-pub struct Episode {
+pub struct EpisodeForProcessing {
     pub audio_url: String,
+    // TODO: Maybe this should be a NaiveDate?
     pub pub_date: DateTime<Local>,
-    // The RSS <item.guid> if it exists. If not, the blake3_hash({pub_date}{rich_title})
-    // File locations use {podcast_uid}/{episode_uid}
+    // The blake3_hash(item.guid) if it exists. If not, the blake3_hash({pub_date}{rich_title})
+    // File locations are keyed on {podcast_uid}/{episode_uid}
     pub episode_uid: String,
     pub rich_title: String,
     pub description: String,
@@ -12,6 +13,7 @@ pub struct Episode {
     pub episode_status: EpisodeStatus,
 }
 
+#[derive(PartialEq, Eq)]
 pub enum EpisodeStatus {
     Parsed,
     Downloaded,
@@ -19,11 +21,19 @@ pub enum EpisodeStatus {
     // Right now this is a big step because we don't write the llm results to disk
     Processed,
     Uploaded,
-    Published,
 }
 
-pub fn episode_object_key(podcast_uid: &str, episode_uid: &str) -> String {
-    format!("output/{podcast_uid}/{episode_uid}.mp3")
+#[derive(Debug)]
+pub struct EpisodeForRss {
+    pub r2_key: String,
+    pub bytes_len: Option<i64>,
+    pub title: String,
+    pub description: String,
+    pub pub_date: String,
+}
+
+pub fn generate_episode_object_key(podcast_uid: &str, episode_uid: &str) -> String {
+    format!("{podcast_uid}/{episode_uid}.mp3")
 }
 
 impl std::fmt::Display for EpisodeStatus {
@@ -33,7 +43,6 @@ impl std::fmt::Display for EpisodeStatus {
             Self::Downloaded => String::from("downloaded"),
             Self::Processed => String::from("processed"),
             Self::Uploaded => String::from("uploaded"),
-            Self::Published => String::from("published"),
         };
 
         f.write_str(&label)
