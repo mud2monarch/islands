@@ -2,7 +2,7 @@
 rss_url = "https://omny.fm/shows/bloomberg-surveillance/playlists/podcast.rss"
 # Optional, inclusive kept.
 # The program does not guarantee fine-grained timezone treatment.
-start_date = 2026-11-24
+start_date = 2026-12-11
 
 # Optional. Filter rules define items in the RSS feed to KEEP
 [filter]

@@ -22,7 +22,6 @@ pub async fn get_content_chunks(
     path_to_prompt_override: Option<String>,
     path_to_llm_schema_override: Option<&str>,
 ) -> Result<SetOfContentChunks, Error> {
-    dotenvy::dotenv().ok();
     let openrouter_api_key: String =
         env::var("OPENROUTER_API_KEY").expect("Openrouter API key not set in .env file.");
 
@@ -137,6 +136,7 @@ pub fn get_ffmpeg_command_from_chunks(
 
     let mut command = Command::new("ffmpeg");
     command
+        .arg("-y")
         .arg("-i")
         .arg(podcast_location)
         .args(["-filter_complex", &filter_graph, "-map", "[out]"])

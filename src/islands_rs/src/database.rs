@@ -15,15 +15,20 @@ const DB_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS episodes (
     description TEXT,
     pub_date TEXT,
     -- As RFC 3339
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
     -- As RFC 3339
-    last_modified_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    last_modified_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
 );
 
 CREATE TABLE IF NOT EXISTS podcast_uids (
     podcast_uid TEXT PRIMARY KEY,
     title TEXT NOT NULL
 );";
+
+pub fn init_db(conn: &Connection) -> Result<(), rusqlite::Error> {
+    conn.execute_batch(DB_SCHEMA)?;
+    Ok(())
+}
 
 // Functions for episodes
 pub fn create_episode(conn: &Connection, episode: &Episode) -> Result<(), rusqlite::Error> {
@@ -38,9 +43,9 @@ pub fn create_episode(conn: &Connection, episode: &Episode) -> Result<(), rusqli
             created_at,
             last_modified_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);",
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6,(strftime('%Y-%m-%dT%H:%M:%SZ', 'now')), (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))",
         [
-            &episode.uid,
+            &episode.episode_uid,
             &episode.podcast.uid,
             &episode.episode_status.to_string(),
             &episode.rich_title,
@@ -60,7 +65,7 @@ pub fn update_episode_status(
     let status: String = status.to_string();
     conn.execute(
         "UPDATE episodes
-        SET status = (?1), last_modified_at = CURRENT_TIMESTAMP
+        SET status = (?1), last_modified_at = (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
         WHERE episode_uid = (?2)
         ",
         [&status, episode_uid],

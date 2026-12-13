@@ -114,7 +114,7 @@ pub async fn get_episodes_from_toml(
             }
         }
 
-        // Get all of the data needed for a PodcastToProcess
+        // Get all of the data needed for an Episode
         let Some(enclosure) = item.enclosure() else {
             warn!("Skipping {rich_title} because it did not have an enclosure.");
             continue;
@@ -131,17 +131,17 @@ pub async fn get_episodes_from_toml(
             continue;
         };
 
-        let uid: String = if let Some(uid) = item.guid() {
+        let hash_input: String = if let Some(uid) = item.guid() {
             uid.value().to_owned()
         } else {
-            let hash_input = format!("{}{rich_title}", pub_date.to_rfc3339()).to_ascii_lowercase();
-            blake3::hash(hash_input.as_bytes()).to_hex().to_string()
+            format!("{}{rich_title}", pub_date.to_rfc3339()).to_ascii_lowercase()
         };
+        let episode_uid = blake3::hash(hash_input.as_bytes()).to_hex().to_string();
 
         let episode = Episode {
             audio_url: media_url.to_string(),
             pub_date,
-            uid,
+            episode_uid,
             rich_title,
             description,
             podcast: podcast.clone(),

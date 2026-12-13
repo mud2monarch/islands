@@ -5,7 +5,7 @@ pub struct Episode {
     pub pub_date: DateTime<Local>,
     // The RSS <item.guid> if it exists. If not, the blake3_hash({pub_date}{rich_title})
     // File locations use {podcast_uid}/{episode_uid}
-    pub uid: String,
+    pub episode_uid: String,
     pub rich_title: String,
     pub description: String,
     pub podcast: Podcast,
@@ -22,14 +22,18 @@ pub enum EpisodeStatus {
     Published,
 }
 
+pub fn episode_object_key(podcast_uid: &str, episode_uid: &str) -> String {
+    format!("output/{podcast_uid}/{episode_uid}.mp3")
+}
+
 impl std::fmt::Display for EpisodeStatus {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let label = match self {
-            Self::Parsed => String::from("Parsed"),
-            Self::Downloaded => String::from("Downloaded"),
-            Self::Processed => String::from("Processed"),
-            Self::Uploaded => String::from("Uploaded"),
-            Self::Published => String::from("Published"),
+            Self::Parsed => String::from("parsed"),
+            Self::Downloaded => String::from("downloaded"),
+            Self::Processed => String::from("processed"),
+            Self::Uploaded => String::from("uploaded"),
+            Self::Published => String::from("published"),
         };
 
         f.write_str(&label)
