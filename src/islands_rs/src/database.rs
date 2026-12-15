@@ -1,10 +1,12 @@
-use std::collections::HashMap;
+use std::collections::HashSet;
 
-use chrono::Local;
 use log::warn;
 use rusqlite::Connection;
 
-use crate::types::{EpisodeForProcessing, EpisodeStatus};
+use crate::{
+    PRINTER,
+    types::{EpisodeForProcessing, EpisodeStatus, generate_episode_object_key},
+};
 
 const DB_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS episodes (
     episode_uid TEXT PRIMARY KEY,
@@ -35,7 +37,8 @@ pub fn init_db(conn: &Connection) -> Result<(), rusqlite::Error> {
 pub fn create_episode(
     conn: &Connection,
     episode: &EpisodeForProcessing,
-) -> Result<(), rusqlite::Error> {
+) -> Result<(), anyhow::Error> {
+    let pub_date = PRINTER.zoned_datetime_to_string(&episode.pub_date)?;
     conn.execute(
         "INSERT INTO episodes (
             episode_uid,
@@ -56,7 +59,7 @@ pub fn create_episode(
             &episode.episode_status.to_string(),
             &episode.rich_title,
             &episode.description,
-            &episode.pub_date.to_rfc2822(),
+            &pub_date,
         ],
     )?;
 
@@ -101,11 +104,40 @@ pub fn mark_episode_uploaded(
     Ok(())
 }
 
+pub fn get_all_uploaded_episodes(conn: &Connection) -> Result<HashSet<String>, rusqlite::Error> {
+    let mut episodes = HashSet::new();
+    let mut stmt = conn.prepare(
+        "
+        SELECT
+            podcast_uid,
+            episode_uid
+        FROM episodes
+        WHERE status = 'uploaded'
+        ",
+    )?;
+    let rows = stmt
+        .query_map([], |row| {
+            let podcast_uid: String = row.get("podcast_uid")?;
+            let episode_uid: String = row.get("episode_uid")?;
+            Ok((podcast_uid, episode_uid))
+        })?
+        .collect::<Result<Vec<_>, rusqlite::Error>>()?;
+
+    for episode in rows {
+        let key = generate_episode_object_key(&episode.0, &episode.1);
+        if !episodes.insert(key.clone()) {
+            warn!("attempted to insert {key} but it was already present.");
+        };
+    }
+
+    Ok(episodes)
+}
+
 // Functions for podcast_uids
-pub fn get_podcast_uid_map(conn: &Connection) -> Result<HashMap<String, String>, rusqlite::Error> {
+pub fn get_podcast_uid_map(conn: &Connection) -> Result<Vec<(String, String)>, rusqlite::Error> {
     let mut stmt = conn.prepare("SELECT podcast_uid, title from podcast_uids")?;
-    let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
-    rows.collect()
+    stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<Vec<_>, rusqlite::Error>>()
 }
 
 pub fn get_podcast_title_from_uid(conn: &Connection, uid: &str) -> Result<String, rusqlite::Error> {

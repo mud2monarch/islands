@@ -1,10 +1,14 @@
-use chrono::{DateTime, Local, NaiveDate};
+use anyhow::Result;
+use jiff::ZonedDateTime;
+use rss::Channel;
+use rusqlite::Connection;
+
+use crate::{config::PodcastConfig, database};
 
 pub struct EpisodeForProcessing {
     pub audio_url: String,
-    // TODO: Maybe this should be a NaiveDate?
-    pub pub_date: DateTime<Local>,
-    // The blake3_hash(item.guid) if it exists. If not, the blake3_hash({pub_date}{rich_title})
+    pub pub_date: ZonedDateTime,
+    // The blake3_hash(item.guid) if it exists. If not, the blake3_hash({pub_date.date()}{rich_title})
     // File locations are keyed on {podcast_uid}/{episode_uid}
     pub episode_uid: String,
     pub rich_title: String,
@@ -25,6 +29,7 @@ pub enum EpisodeStatus {
 
 #[derive(Debug)]
 pub struct EpisodeForRss {
+    pub episode_uid: String,
     pub r2_key: String,
     pub bytes_len: Option<i64>,
     pub title: String,
@@ -49,14 +54,52 @@ impl std::fmt::Display for EpisodeStatus {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Eq, PartialEq, Hash)]
 pub struct Podcast {
     pub title: String,
     pub description: String,
     pub link: String,
-    pub last_build_date: Option<DateTime<Local>>,
+    pub last_build_date: Option<ZonedDateTime>,
     pub image_url: Option<String>,
     pub rss_url: String,
     // This is blake3_hash(lower(rss_url))
     pub uid: String,
+}
+
+impl Podcast {
+    pub fn from_channel(
+        channel: &Channel,
+        config: &PodcastConfig,
+        conn: &Connection,
+    ) -> Result<Self> {
+        let title = channel.title.to_string();
+        let last_build_date = if let Some(last_build_date) = channel.last_build_date() {
+            Some(last_build_date.parse()?)
+        } else {
+            None
+        };
+
+        let image_url = if let Some(image) = channel.image() {
+            Some(image.url.clone())
+        } else {
+            None
+        };
+        let podcast_unique_id = blake3::hash(config.rss_url.to_ascii_lowercase().as_bytes())
+            .to_hex()
+            .to_string();
+
+        database::create_podcast_uid(&conn, &podcast_unique_id, &title)?;
+
+        let podcast = Podcast {
+            title,
+            description: channel.description().to_string(),
+            link: channel.link().to_string(),
+            last_build_date,
+            image_url,
+            rss_url: config.rss_url.clone(),
+            uid: podcast_unique_id,
+        };
+
+        Ok(podcast)
+    }
 }

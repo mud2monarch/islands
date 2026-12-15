@@ -1,7 +1,7 @@
 use std::{cmp::Ordering, path::Path};
 
 use anyhow::{Context, Error};
-use chrono::NaiveTime;
+use jiff::{ZonedDateTime, civil::Date};
 use log::{debug, info, warn};
 use reqwest::Client;
 use rss::{Channel, Item};
@@ -34,33 +34,7 @@ pub async fn get_episodes_from_toml(
         .await?;
     let feed = Channel::read_from(&body[..])?;
 
-    // Prepare podcast. Consider wrappping this in a function.
-    let title = feed.title.to_string();
-    let last_build_date = if let Some(last_build_date) = feed.last_build_date() {
-        Some(chrono::DateTime::parse_from_rfc2822(last_build_date)?.with_timezone(&chrono::Local))
-    } else {
-        None
-    };
-    let image_url = if let Some(image) = feed.image() {
-        Some(image.url.clone())
-    } else {
-        None
-    };
-    let podcast_unique_id = blake3::hash(config.rss_url.to_ascii_lowercase().as_bytes())
-        .to_hex()
-        .to_string();
-
-    database::create_podcast_uid(&conn, &podcast_unique_id, &title)?;
-
-    let podcast = Podcast {
-        title,
-        description: feed.description().to_string(),
-        link: feed.link().to_string(),
-        last_build_date,
-        image_url,
-        rss_url: config.rss_url.clone(),
-        uid: podcast_unique_id,
-    };
+    let podcast = Podcast::from_channel(&feed, &config, conn)?;
 
     // Prepare items
     let items_for_processing = if let Some(filter) = &config.filter {
@@ -70,10 +44,16 @@ pub async fn get_episodes_from_toml(
     };
 
     let cutoff_date = if let Some(start_date) = &config.start_date {
-        let date: toml::value::Date = start_date
+        let date_string = start_date
             .date
-            .context("start_date guaranteed to include a date after TOML parsing")?;
-        chrono::NaiveDate::from_ymd_opt(date.year.into(), date.month.into(), date.day.into())
+            .expect(&format!(
+                "TOML at {} had an invalid date.",
+                path_to_toml.to_str().context("should be valid UTF8 path")?
+            ))
+            .to_string();
+        let ztd: Date = date_string.parse()?;
+
+        Some(ztd.at(0, 0, 0, 0).in_tz("America/New_York")?)
     } else {
         None
     };
@@ -87,23 +67,17 @@ pub async fn get_episodes_from_toml(
             .unwrap_or("no description! Processed by Islands.")
             .to_string();
 
+        // If there's a start date filter, make that comparison.
+        // TODO: Small bug -- If there's no cutoff, it's okay to process items
         let Some(pub_date_string) = item.pub_date() else {
             warn!("Skipping {rich_title} because no publication date found.");
             continue;
         };
-        let pub_date =
-            chrono::DateTime::parse_from_rfc2822(pub_date_string)?.with_timezone(&chrono::Local);
+        let pub_date: ZonedDateTime = pub_date_string.parse()?;
 
-        // If there's a start date filter, make that comparison.
-        if let Some(cutoff_date) = cutoff_date {
-            let cutoff_datetime = cutoff_date
-                .and_time(NaiveTime::default())
-                .and_local_timezone(chrono::Local)
-                .earliest()
-                .context("Timezone comes from Chrono itself.")
-                .unwrap();
+        if let Some(ref cutoff_date) = cutoff_date {
             // Item's date must be >= cutoff
-            match pub_date.cmp(&cutoff_datetime) {
+            match pub_date.cmp(&cutoff_date) {
                 Ordering::Less => {
                     debug!(
                         "Skipping {rich_title} because it was published before parsed cutoff of {cutoff_date}."
@@ -134,9 +108,9 @@ pub async fn get_episodes_from_toml(
         let hash_input: String = if let Some(uid) = item.guid() {
             uid.value().to_owned()
         } else {
-            format!("{}{rich_title}", pub_date.to_rfc3339()).to_ascii_lowercase()
+            format!("{}{rich_title}", pub_date.to_string())
         };
-        let episode_uid = blake3::hash(hash_input.as_bytes()).to_hex().to_string();
+        let episode_uid = blake3::hash(hash_input.as_bytes()).to_string();
 
         let episode = EpisodeForProcessing {
             audio_url: media_url.to_string(),

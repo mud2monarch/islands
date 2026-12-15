@@ -1,0 +1,2 @@
+5324cfb641fd7ee0c78819ec941fd52e4a139e3cb951b74deb8b26f72b91f39d = Wall Street Week 
+a83f13ea7d31524aa5b0fdc90b76f922dde04057ce23175351f384a5bf12cbe4 = Bloomberg Surveillance 
