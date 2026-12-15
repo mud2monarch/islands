@@ -73,7 +73,7 @@ pub async fn get_episodes_from_toml(
             warn!("Skipping {rich_title} because no publication date found.");
             continue;
         };
-        let pub_date: ZonedDateTime = pub_date_string.parse()?;
+        let pub_date: ZonedDateTime = jiff::fmt::rfc2822::parse(pub_date_string)?;
 
         if let Some(ref cutoff_date) = cutoff_date {
             // Item's date must be >= cutoff

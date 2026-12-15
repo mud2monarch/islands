@@ -25,7 +25,7 @@ use std::{env, fs};
 
 pub(crate) const PRINTER: DateTimePrinter = DateTimePrinter::new();
 pub(crate) const SYSTEM_TZ: &str = "America/New_York";
-const CLEANUP_LOCAL: bool = false;
+const CLEANUP_LOCAL: bool = true;
 const PODCAST_TOMLS_DIR: &str = "tomls/";
 const LOCAL_INPUT_DIR: &str = "input/";
 const LOCAL_OUTPUT_DIR: &str = "output/";
@@ -173,6 +173,9 @@ async fn main() -> Result<(), Error> {
 
     for podcast in podcasts {
         let channel = build_rss_feed(&conn, &podcast)?;
+        let mut xml = Vec::new();
+        channel.pretty_write_to(&mut xml, b' ', 2)?;
+
         let raw_title = get_podcast_title_from_uid(&conn, &podcast.uid)?;
         let slug = raw_title
             .split_whitespace()
@@ -184,9 +187,16 @@ async fn main() -> Result<(), Error> {
             })
             .collect::<String>();
         let filename = format!("{slug}-{}.xml", &podcast.uid[0..8]);
-        let file = std::fs::File::create(&filename)?;
-        channel.pretty_write_to(file, b' ', 2)?;
-        info!("Wrote RSS feed to {filename}");
+
+        r2_client
+            .put_object()
+            .bucket(&r2_bucket_name)
+            .key(&filename)
+            .body(ByteStream::from(xml))
+            .send()
+            .await?;
+
+        info!("Wrote RSS feed to R2 at {filename}");
     }
 
     // write podcast map
