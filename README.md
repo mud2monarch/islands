@@ -13,8 +13,8 @@ Islands intelligently matches podcast mp3s against transcripts and reference cli
 - [x] Filter for uploaded podcasts on startup
 - [ ] Check UID and blake3 hash/hex use
 - [ ] Podcast should probably store Image?
-- [ ] check all date/time consistency
-- [ ] Migrate chrono to jiff
+- [x] check all date/time consistency
+- [x] Migrate chrono to jiff
 
 # Notes to self
 ffmpeg usage:
