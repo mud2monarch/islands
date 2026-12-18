@@ -1,10 +1,6 @@
 use crate::{PRINTER, SYSTEM_TZ};
 use anyhow::Result;
-use jiff::{
-    Timestamp, ZonedDateTime,
-    fmt::rfc2822::{self, DateTimePrinter},
-    tz::TimeZone,
-};
+use jiff::ZonedDateTime;
 use rss::{Channel, ChannelBuilder, Enclosure, Item, ItemBuilder};
 use rusqlite::Connection;
 use std::env;

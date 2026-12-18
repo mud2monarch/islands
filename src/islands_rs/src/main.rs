@@ -11,7 +11,7 @@ use crate::database::{
 use crate::processing::{get_content_chunks, get_ffmpeg_command_from_chunks};
 use crate::rss::build_rss_feed;
 use crate::types::{EpisodeForProcessing, EpisodeStatus, generate_episode_object_key};
-use anyhow::{Context, Error};
+use anyhow::Error;
 use aws_sdk_s3 as s3;
 use aws_sdk_s3::primitives::ByteStream;
 use jiff::fmt::rfc2822::DateTimePrinter;
