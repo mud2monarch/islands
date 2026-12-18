@@ -14,6 +14,7 @@ reference/surveillance/*
 samples/
 .DS_Store
 surveillance.rss
+podcast_uid_map.txt
 
 # C extensions
 *.so
