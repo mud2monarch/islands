@@ -9,10 +9,11 @@ Islands intelligently matches podcast mp3s against transcripts and reference cli
 - [x] Add SQLite state
 - [x] Add RSS feed construction
 - [ ] Add setup CLI
+- [ ] Use custom base domain for rss URL
 - [ ] Add more fulsome metadata and an image generator for the podcast metadata
-- [x] Filter for uploaded podcasts on startup
-- [ ] Check UID and blake3 hash/hex use
 - [ ] Podcast should probably store Image?
+- [x] Filter for uploaded podcasts on startup
+- [x] Check UID and blake3 hash/hex use
 - [x] check all date/time consistency
 - [x] Migrate chrono to jiff
 

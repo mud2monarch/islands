@@ -15,7 +15,7 @@ use anyhow::Error;
 use aws_sdk_s3 as s3;
 use aws_sdk_s3::primitives::ByteStream;
 use jiff::fmt::rfc2822::DateTimePrinter;
-use log::{debug, info, warn};
+use log::{debug, error, info, warn};
 use reqwest::Client;
 use rusqlite::Connection;
 use std::collections::HashSet;
@@ -35,7 +35,9 @@ async fn main() -> Result<(), Error> {
     env_logger::init();
     dotenvy::dotenv().ok();
 
-    let client = Client::new();
+    let client = Client::builder()
+        .timeout(std::time::Duration::from_secs(15 * 60))
+        .build()?;
     let conn = Connection::open("islands_rs.db")?;
 
     init_db(&conn)?;
@@ -115,8 +117,15 @@ async fn main() -> Result<(), Error> {
         item.episode_status = EpisodeStatus::Downloaded;
 
         // Call LLM on audio with no overrides
-        let islands = get_content_chunks(&client, &input_filepath, None, None, None, None).await?;
-
+        let islands =
+            match get_content_chunks(&client, &input_filepath, None, None, None, None).await {
+                Ok(islands) => islands,
+                Err(e) => {
+                    warn!("Failed to process {} via Openrouter.", item.rich_title);
+                    error!("got error {}", e);
+                    continue;
+                }
+            };
         // Write processed episode to disk
         let output_dir = Path::new(LOCAL_OUTPUT_DIR).join(&item.podcast.uid);
         let output_filepath = output_dir.join(&filename);

@@ -105,8 +105,8 @@ pub async fn get_episodes_from_toml(
             continue;
         };
 
-        let hash_input: String = if let Some(uid) = item.guid() {
-            uid.value().to_owned()
+        let hash_input: String = if let Some(guid) = item.guid() {
+            guid.value().to_owned()
         } else {
             format!("{}{rich_title}", pub_date.to_string())
         };

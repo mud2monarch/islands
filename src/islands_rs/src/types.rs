@@ -8,7 +8,7 @@ use crate::{config::PodcastConfig, database};
 pub struct EpisodeForProcessing {
     pub audio_url: String,
     pub pub_date: ZonedDateTime,
-    // The blake3_hash(item.guid) if it exists. If not, the blake3_hash({pub_date.date()}{rich_title})
+    // The blake3_hash(item.guid) if it exists. If not, the blake3_hash({pub_date}{rich_title})
     // File locations are keyed on {podcast_uid}/{episode_uid}
     pub episode_uid: String,
     pub rich_title: String,
@@ -73,8 +73,8 @@ impl Podcast {
         conn: &Connection,
     ) -> Result<Self> {
         let title = channel.title.to_string();
-        let last_build_date = if let Some(last_build_date) = channel.last_build_date() {
-            Some(last_build_date.parse()?)
+        let last_build_date = if let Some(last_build_date_string) = channel.last_build_date() {
+            Some(jiff::fmt::rfc2822::parse(last_build_date_string)?)
         } else {
             None
         };
@@ -84,9 +84,8 @@ impl Podcast {
         } else {
             None
         };
-        let podcast_unique_id = blake3::hash(config.rss_url.to_ascii_lowercase().as_bytes())
-            .to_hex()
-            .to_string();
+        let podcast_unique_id =
+            blake3::hash(config.rss_url.to_ascii_lowercase().as_bytes()).to_string();
 
         database::create_podcast_uid(&conn, &podcast_unique_id, &title)?;
 

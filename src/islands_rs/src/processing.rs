@@ -1,10 +1,11 @@
 use anyhow::{Context, Error};
 use base64::Engine;
-use log::{debug, info};
-use reqwest::Client;
+use log::{debug, error, info};
+use reqwest::{Client, StatusCode};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::fmt::{Display, Write};
+use std::path::PathBuf;
 use std::process::Command;
 use std::{env, path::Path};
 
@@ -13,6 +14,9 @@ const MODEL: &str = "google/gemini-3.8-flash";
 const EFFORT: &str = "high";
 const PATH_TO_PROMPT: &str = "src/islands_llm_prompt.txt";
 const PATH_TO_LLM_SCHEMA: &str = "src/islands_llm_schema.json";
+// Google Gemini currently accepts input audio of 100 MB
+// We need to base64 encode which increases filesize by 33%.
+const SAFE_LLM_INPUT_SIZE: u64 = 72_000_000;
 
 pub async fn get_content_chunks(
     client: &Client,
@@ -29,7 +33,15 @@ pub async fn get_content_chunks(
     let effort = effort_override.unwrap_or(EFFORT);
     let llm_prompt = path_to_prompt_override.unwrap_or(std::fs::read_to_string(PATH_TO_PROMPT)?);
 
-    let audio_b64 = encode_audio_to_base64(Path::new(path_to_audio_file))?;
+    let audio_b64 = if std::fs::metadata(path_to_audio_file)?.len() > SAFE_LLM_INPUT_SIZE {
+        let path_to_analysis_audio = compress_audio_for_llm(path_to_audio_file)?;
+        let audio_b64 = encode_audio_to_base64(&path_to_analysis_audio)?;
+        std::fs::remove_file(path_to_analysis_audio)?;
+        audio_b64
+    } else {
+        encode_audio_to_base64(path_to_audio_file)?
+    };
+
     let input_items = json!({
             "role": "user",
             "content": [
@@ -54,12 +66,7 @@ pub async fn get_content_chunks(
         "text": islands_schema
     });
 
-    info!(
-        "Calling Openrouter on {}",
-        path_to_audio_file
-            .to_str()
-            .context("path is not valid UTF-8")?
-    );
+    info!("Calling Openrouter on {}", path_to_audio_file.display());
     debug!("Calling Openrouter with {model} on {effort} reasoning.");
     let response = client
         .post(RESPONSES_API)
@@ -68,7 +75,19 @@ pub async fn get_content_chunks(
         .send()
         .await?;
 
-    let full: OpenrouterFullResponse = response.json().await?;
+    let full: OpenrouterFullResponse = {
+        // Consider allowing error handling here
+        match response.status() {
+            StatusCode::OK => {
+                debug!("Received 200 from Openrouter.");
+                response.json().await?
+            }
+            status => {
+                let body = response.text().await?;
+                anyhow::bail!("Openrouter returned {status}: {body}");
+            }
+        }
+    };
 
     let part: &OpenrouterMessageContent = full
         .output
@@ -82,6 +101,62 @@ pub async fn get_content_chunks(
     debug!("Computed islands\n{}", islands);
 
     Ok(islands)
+}
+
+fn compress_audio_for_llm(path: &Path) -> Result<PathBuf, Error> {
+    let output_filepath = path.with_extension("analysis.mp3");
+
+    let mut command = Command::new("ffmpeg");
+    command
+        .arg("-i")
+        .arg(path)
+        .args([
+            "-vn",
+            "-y",
+            "-ac",
+            "1",
+            "-ar",
+            "16000",
+            "-c:a",
+            "libmp3lame",
+            "-b:a",
+            "32k",
+        ])
+        .arg(&output_filepath);
+
+    match command.status() {
+        Ok(status) => {
+            if status.success() {
+                info!(
+                    "Successfully compressed {} and wrote to {}",
+                    path.display(),
+                    output_filepath.display()
+                );
+                Ok(output_filepath)
+            } else {
+                match status.code() {
+                    Some(code) => {
+                        let err =
+                            anyhow::anyhow!("FFmpeg failed to compress {}: {code}", path.display());
+                        error!("{err}");
+                        Err(err)
+                    }
+                    None => {
+                        let err = anyhow::anyhow!(
+                            "FFmpeg failed to compress {} because process was terminated via signal.",
+                            path.display()
+                        );
+                        error!("{err}");
+                        Err(err)
+                    }
+                }
+            }
+        }
+        Err(err) => {
+            error!("Failed to compress {} due to {err}", path.display());
+            Err(err.into())
+        }
+    }
 }
 
 fn encode_audio_to_base64(path: &Path) -> Result<String, Error> {
