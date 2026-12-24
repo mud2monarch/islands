@@ -15,4 +15,4 @@ For example, if you thought that there were three chunks of content (i.e., non-a
         {"start_seconds": 331, "end_seconds": 631},
         {"start_seconds": 701, "end_seconds": 1000}
     ]
-}    
+}

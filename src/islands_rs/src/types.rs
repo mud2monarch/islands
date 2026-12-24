@@ -1,9 +1,20 @@
-use anyhow::Result;
 use jiff::ZonedDateTime;
-use rss::Channel;
-use rusqlite::Connection;
 
-use crate::{config::PodcastConfig, database};
+use crate::rss::Podcast;
+
+pub struct App {
+    pub settings: IslandsSettings,
+    pub conn: rusqlite::Connection,
+    pub http_client: reqwest::Client,
+    pub r2_client: aws_sdk_s3::Client,
+}
+
+pub struct IslandsSettings {
+    pub cleanup_local: bool,
+    pub write_all_rss: bool,
+    pub r2_bucket_name: String,
+    pub public_bucket_url: String,
+}
 
 pub struct EpisodeForProcessing {
     pub audio_url: String,
@@ -51,54 +62,5 @@ impl std::fmt::Display for EpisodeStatus {
         };
 
         f.write_str(&label)
-    }
-}
-
-#[derive(Clone, Eq, PartialEq, Hash)]
-pub struct Podcast {
-    pub title: String,
-    pub description: String,
-    pub link: String,
-    pub last_build_date: Option<ZonedDateTime>,
-    pub image_url: Option<String>,
-    pub rss_url: String,
-    // This is blake3_hash(lower(rss_url))
-    pub uid: String,
-}
-
-impl Podcast {
-    pub fn from_channel(
-        channel: &Channel,
-        config: &PodcastConfig,
-        conn: &Connection,
-    ) -> Result<Self> {
-        let title = channel.title.to_string();
-        let last_build_date = if let Some(last_build_date_string) = channel.last_build_date() {
-            Some(jiff::fmt::rfc2822::parse(last_build_date_string)?)
-        } else {
-            None
-        };
-
-        let image_url = if let Some(image) = channel.image() {
-            Some(image.url.clone())
-        } else {
-            None
-        };
-        let podcast_unique_id =
-            blake3::hash(config.rss_url.to_ascii_lowercase().as_bytes()).to_string();
-
-        database::create_podcast_uid(&conn, &podcast_unique_id, &title)?;
-
-        let podcast = Podcast {
-            title,
-            description: channel.description().to_string(),
-            link: channel.link().to_string(),
-            last_build_date,
-            image_url,
-            rss_url: config.rss_url.clone(),
-            uid: podcast_unique_id,
-        };
-
-        Ok(podcast)
     }
 }

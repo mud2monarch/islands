@@ -3,20 +3,18 @@ use std::{cmp::Ordering, path::Path};
 use anyhow::{Context, Error};
 use jiff::{ZonedDateTime, civil::Date};
 use log::{debug, info, warn};
-use reqwest::Client;
 use rss::{Channel, Item};
-use rusqlite::Connection;
 use serde::Deserialize;
 
 use crate::{
     database,
-    types::{EpisodeForProcessing, EpisodeStatus, Podcast},
+    rss::Podcast,
+    types::{App, EpisodeForProcessing, EpisodeStatus},
 };
 
 pub async fn get_episodes_from_toml(
+    islands_app: &App,
     path_to_toml: &Path,
-    client: &Client,
-    conn: &Connection,
 ) -> Result<Vec<EpisodeForProcessing>, Error> {
     info!(
         "Starting to parse TOML from {}",
@@ -25,7 +23,8 @@ pub async fn get_episodes_from_toml(
     let config = PodcastConfig::from_toml(path_to_toml)?;
 
     info!("Downloading podcast RSS");
-    let body = client
+    let body = islands_app
+        .http_client
         .get(&config.rss_url)
         .send()
         .await?
@@ -34,7 +33,7 @@ pub async fn get_episodes_from_toml(
         .await?;
     let feed = Channel::read_from(&body[..])?;
 
-    let podcast = Podcast::from_channel(&feed, &config, conn)?;
+    let podcast = Podcast::from_channel(islands_app, &feed, &config).await?;
 
     // Prepare items
     let items_for_processing = if let Some(filter) = &config.filter {
@@ -44,16 +43,18 @@ pub async fn get_episodes_from_toml(
     };
 
     let cutoff_date = if let Some(start_date) = &config.start_date {
-        let date_string = start_date
-            .date
-            .expect(&format!(
-                "TOML at {} had an invalid date.",
-                path_to_toml.to_str().context("should be valid UTF8 path")?
-            ))
-            .to_string();
-        let ztd: Date = date_string.parse()?;
-
-        Some(ztd.at(0, 0, 0, 0).in_tz("America/New_York")?)
+        let date_string = match start_date.date {
+            Some(date) => {
+                let date_string = date.to_string();
+                let ztd: Date = date_string.parse()?;
+                Some(ztd.at(0, 0, 0, 0).in_tz("America/New_York")?)
+            }
+            None => {
+                warn!("TOML at {} had an invalid date.", path_to_toml.display());
+                None
+            }
+        };
+        date_string
     } else {
         None
     };
@@ -122,7 +123,7 @@ pub async fn get_episodes_from_toml(
             episode_status: EpisodeStatus::Parsed,
         };
 
-        database::create_episode(conn, &episode)?;
+        database::create_episode(&islands_app.conn, &episode)?;
 
         episodes.push(episode);
     }
@@ -223,17 +224,6 @@ impl PodcastConfig {
 pub struct Filter {
     pub mode: FilterMode,
     pub rules: Vec<FilterRule>,
-}
-
-impl Filter {
-    pub fn from_toml(path: &Path) -> Result<Self, Error> {
-        let toml_content = std::fs::read_to_string(path)?;
-        let podcast: PodcastConfig = toml::from_str(&toml_content)?;
-
-        podcast
-            .filter
-            .context("Error: provided toml file had no filter.")
-    }
 }
 
 #[derive(Deserialize, Debug)]
