@@ -16,7 +16,9 @@ use crate::types::{
 use anyhow::Error;
 use aws_sdk_s3::primitives::ByteStream;
 use jiff::fmt::rfc2822::DateTimePrinter;
+use jiff::{Timestamp, ZonedDateTime};
 use log::{debug, error, info, warn};
+use reqwest::header::LAST_MODIFIED;
 use rusqlite::Connection;
 use std::collections::HashMap;
 use std::io::Write;
@@ -24,10 +26,6 @@ use std::path::Path;
 use std::{env, fs};
 
 pub(crate) const PRINTER: DateTimePrinter = DateTimePrinter::new();
-pub(crate) const SYSTEM_TZ: &str = "America/New_York";
-const PODCAST_TOMLS_DIR: &str = "tomls/";
-const LOCAL_INPUT_DIR: &str = "input/";
-const LOCAL_OUTPUT_DIR: &str = "output/";
 
 #[tokio::main]
 async fn main() -> Result<(), Error> {
@@ -38,7 +36,7 @@ async fn main() -> Result<(), Error> {
 
     // Get all podcast TOMLs and parse them
     let mut tomls = Vec::new();
-    for entry in std::fs::read_dir(PODCAST_TOMLS_DIR)? {
+    for entry in std::fs::read_dir(&islands_app.settings.tomls_dir)? {
         let entry = entry?;
         let path = entry.path();
 
@@ -56,16 +54,23 @@ async fn main() -> Result<(), Error> {
             Err(e) => error!("Skipping TOML at {} due to error -- {e:#}", path.display()),
         };
     }
+
+    // Get all podcasts for use in RSS writing later on
+    let mut podcasts = HashMap::<String, Podcast>::new();
+    if islands_app.settings.write_all_rss {
+        for episode in &episodes {
+            let podcast = &episode.podcast;
+            if !podcasts.contains_key(&podcast.uid) {
+                podcasts.insert(podcast.uid.clone(), podcast.clone());
+            }
+        }
+    };
+
     // Filter out already-uploaded episodes from episodes to be processed.
     episodes.retain(|episode| {
         let key = generate_episode_object_key(&episode.podcast.uid, &episode.episode_uid);
         !uploaded_episode_keys.contains(&key)
     });
-
-    // This doesn't seem like the most elegant way to collect podcasts but :shrug: for now.
-    // TODO: This maybe doesn't work? My thinking is it only collects (and then writes) RSS feeds that have changed. Which.. might be okay?
-    // Right now, Podcast Images get reprocessed and re-uploaded to R2 every run in rss::Podcast::from_channel
-    let mut podcasts = HashMap::<String, Podcast>::new();
     for item in &mut episodes {
         info!("Processing episode {}", item.rich_title);
         if !podcasts.contains_key(&item.podcast.uid) {
@@ -74,9 +79,9 @@ async fn main() -> Result<(), Error> {
 
         let filename = format!("{}.mp3", &item.episode_uid);
         // Download audio to input/{item.podcast.unique_id}/{item.unique_id}.mp3
-        let input_dir = Path::new(LOCAL_INPUT_DIR).join(&item.podcast.uid);
-        fs::create_dir_all(&input_dir)?;
-        let input_filepath = input_dir.join(&filename);
+        let podcast_input_dir = Path::new(&islands_app.settings.input_dir).join(&item.podcast.uid);
+        fs::create_dir_all(&podcast_input_dir)?;
+        let input_filepath = podcast_input_dir.join(&filename);
 
         let mut response = islands_app
             .http_client
@@ -97,17 +102,8 @@ async fn main() -> Result<(), Error> {
         )?;
         item.episode_status = EpisodeStatus::Downloaded;
 
-        // Call LLM on audio with no overrides
-        let islands = match get_content_chunks(
-            &islands_app.http_client,
-            &input_filepath,
-            None,
-            None,
-            None,
-            None,
-        )
-        .await
-        {
+        // Call LLM on audio
+        let islands = match get_content_chunks(&islands_app, &input_filepath).await {
             Ok(islands) => islands,
             Err(e) => {
                 warn!("Failed to process {} via Openrouter.", item.rich_title);
@@ -116,12 +112,13 @@ async fn main() -> Result<(), Error> {
             }
         };
         // Write processed episode to disk
-        let output_dir = Path::new(LOCAL_OUTPUT_DIR).join(&item.podcast.uid);
-        let output_filepath = output_dir.join(&filename);
+        let podcast_output_dir =
+            Path::new(&islands_app.settings.output_dir).join(&item.podcast.uid);
+        let output_filepath = podcast_output_dir.join(&filename);
         let status = get_ffmpeg_command_from_chunks(
             &input_filepath,
             &islands.content_chunks,
-            &output_dir,
+            &podcast_output_dir,
             &output_filepath,
         )?
         .status()?;
@@ -175,7 +172,7 @@ async fn main() -> Result<(), Error> {
     }
 
     for (_, podcast) in podcasts {
-        let channel = build_rss_feed(&islands_app.conn, &podcast)?;
+        let channel = build_rss_feed(&islands_app, &podcast)?;
         let mut xml = Vec::new();
         channel.pretty_write_to(&mut xml, b' ', 2)?;
 
@@ -227,12 +224,25 @@ async fn initialize_islands() -> App {
 
     // Get env vars
     let r2_bucket_name = env::var("BUCKET_NAME").expect("R2 bucket name not set in .env");
-    let public_bucket_url =
+    let public_bucket_root =
         env::var("PUBLIC_BUCKET_ROOT").expect("Public bucket root not set in .env");
+
+    let cleanup_local = env_bool("CLEANUP_LOCAL", true);
+    let write_all_rss = env_bool("WRITE_ALL_RSS", false);
+    let reprocess_images = env_bool("REPROCESS_IMAGES", false);
+    let tomls_dir = env::var("TOMLS_DIR").unwrap_or(String::from("tomls/"));
+    let input_dir = env::var("INPUT_DIR").unwrap_or(String::from("input/"));
+    let output_dir = env::var("OUTPUT_DIR").unwrap_or(String::from("output/"));
+    let system_tz = env::var("SYSTEM_TZ").unwrap_or(String::from("America/New_York"));
+    // These are set to defaults in processing.rs.
+    let model_override = env::var("MODEL_OVERRIDE").ok();
+    let effort_override = env::var("EFFORT_OVERRIDE").ok();
+    let path_to_prompt_override = env::var("PATH_TO_PROMPT_OVERRIDE").ok();
 
     // Setup connections/clients
     let conn =
         Connection::open("islands_rs.db").expect("Failed to open connection to islands_rs.db");
+
     let http_client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(15 * 60))
         .build()
@@ -258,10 +268,18 @@ async fn initialize_islands() -> App {
 
     let islands_app = App {
         settings: IslandsSettings {
-            cleanup_local: true,
-            write_all_rss: false,
+            cleanup_local,
+            write_all_rss,
+            reprocess_images,
             r2_bucket_name,
-            public_bucket_url,
+            public_bucket_root,
+            tomls_dir,
+            input_dir,
+            output_dir,
+            model_override,
+            effort_override,
+            path_to_prompt_override,
+            system_tz,
         },
         conn,
         http_client,
@@ -269,4 +287,51 @@ async fn initialize_islands() -> App {
     };
 
     islands_app
+}
+
+/// Small helper to look for env setting or fallback to default.
+fn env_bool(name: &str, default: bool) -> bool {
+    // if no value in env then return default
+    let Ok(value) = env::var(name) else {
+        return default;
+    };
+
+    match value.to_ascii_lowercase().parse::<bool>() {
+        Ok(value) => value,
+        Err(_) => {
+            warn!("Failed to parse valid bool for {name}: {value}. Using {default}.");
+            default
+        }
+    }
+}
+
+async fn cleanup_r2(islands_app: &App) -> anyhow::Result<()> {
+    let mut stmt = islands_app.conn.prepare(
+        "
+        SELECT
+            podcast_uid,
+            episode_uid,
+            title,
+            pub_date,
+            last_modified_at
+        FROM episodes
+        WHERE status in ('uploaded')
+        ",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        let podcast_uid: String = row.get("podcast_uid")?;
+        let episode_uid: String = row.get("episode_uid")?;
+
+        let title: String = row.get("title")?;
+
+        let pub_date_string: String = row.get("pub_date")?;
+        let pub_date: ZonedDateTime = jiff::fmt::rfc2822::parse(&pub_date_string)?;
+
+        let last_modified_at_string: String = row.get("last_modified_at")?;
+        let last_modified_at_ts: Timestamp = last_modified_at_string.parse()?;
+        let last_modified_at: ZonedDateTime = last_modified_at_ts
+            .to_zoned_datetime(jiff::tz::TimeZone::get(&islands_app.settings.system_tz)?);
+    })?;
+    let key = generate_episode_object_key(&podcast_uid, &episode_uid);
+    Ok(())
 }

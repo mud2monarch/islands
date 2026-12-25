@@ -112,7 +112,7 @@ pub fn get_all_uploaded_episodes(conn: &Connection) -> Result<HashSet<String>, r
             podcast_uid,
             episode_uid
         FROM episodes
-        WHERE status = 'uploaded'
+        WHERE status in ('uploaded', 'deleted')
         ",
     )?;
     let rows = stmt

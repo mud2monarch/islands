@@ -1,13 +1,15 @@
 use anyhow::{Context, Error};
 use base64::Engine;
 use log::{debug, error, info};
-use reqwest::{Client, StatusCode};
+use reqwest::StatusCode;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::fmt::{Display, Write};
 use std::path::PathBuf;
 use std::process::Command;
 use std::{env, path::Path};
+
+use crate::types::App;
 
 const RESPONSES_API: &str = "https://openrouter.ai/api/v1/responses";
 const MODEL: &str = "google/gemini-3.8-flash";
@@ -19,19 +21,28 @@ const PATH_TO_LLM_SCHEMA: &str = "src/islands_llm_schema.json";
 const SAFE_LLM_INPUT_SIZE: u64 = 72_000_000;
 
 pub async fn get_content_chunks(
-    client: &Client,
+    islands_app: &App,
     path_to_audio_file: &Path,
-    model_override: Option<&str>,
-    effort_override: Option<&str>,
-    path_to_prompt_override: Option<String>,
-    path_to_llm_schema_override: Option<&str>,
 ) -> Result<SetOfContentChunks, Error> {
     let openrouter_api_key: String =
         env::var("OPENROUTER_API_KEY").expect("Openrouter API key not set in .env file.");
 
-    let model = model_override.unwrap_or(MODEL);
-    let effort = effort_override.unwrap_or(EFFORT);
-    let llm_prompt = path_to_prompt_override.unwrap_or(std::fs::read_to_string(PATH_TO_PROMPT)?);
+    let model = islands_app
+        .settings
+        .model_override
+        .as_deref()
+        .unwrap_or(MODEL);
+    let effort = islands_app
+        .settings
+        .effort_override
+        .as_deref()
+        .unwrap_or(EFFORT);
+    let path_to_llm_prompt = islands_app
+        .settings
+        .path_to_prompt_override
+        .as_deref()
+        .unwrap_or(PATH_TO_PROMPT);
+    let llm_prompt = std::fs::read_to_string(path_to_llm_prompt)?;
 
     let audio_b64 = if std::fs::metadata(path_to_audio_file)?.len() > SAFE_LLM_INPUT_SIZE {
         let path_to_analysis_audio = compress_audio_for_llm(path_to_audio_file)?;
@@ -53,9 +64,9 @@ pub async fn get_content_chunks(
             ]
     });
 
-    let path_to_llm_schema = path_to_llm_schema_override.unwrap_or(PATH_TO_LLM_SCHEMA);
+    // sugar for writing large blocks of json in a json file
     let islands_schema: Value =
-        serde_json::from_str(&std::fs::read_to_string(path_to_llm_schema)?)?;
+        serde_json::from_str(&std::fs::read_to_string(PATH_TO_LLM_SCHEMA)?)?;
 
     let payload = json!({
         "model": model,
@@ -68,7 +79,8 @@ pub async fn get_content_chunks(
 
     info!("Calling Openrouter on {}", path_to_audio_file.display());
     debug!("Calling Openrouter with {model} on {effort} reasoning.");
-    let response = client
+    let response = islands_app
+        .http_client
         .post(RESPONSES_API)
         .bearer_auth(&openrouter_api_key)
         .json(&payload)

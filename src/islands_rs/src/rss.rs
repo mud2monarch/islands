@@ -1,20 +1,16 @@
-use crate::{
-    LOCAL_INPUT_DIR, LOCAL_OUTPUT_DIR, PRINTER, SYSTEM_TZ, config::PodcastConfig, database,
-    types::App,
-};
+use crate::{PRINTER, config::PodcastConfig, database, types::App};
 use anyhow::{Context, Result, bail};
 use aws_sdk_s3::primitives::ByteStream;
 use jiff::ZonedDateTime;
 use log::error;
 use rss::{Channel, ChannelBuilder, Enclosure, Image, Item, ItemBuilder};
-use rusqlite::Connection;
 use std::{env, path::Path, process::Command};
 
 use crate::types::{EpisodeForRss, generate_episode_object_key};
 
-pub fn build_rss_feed(conn: &Connection, podcast: &Podcast) -> Result<Channel> {
+pub fn build_rss_feed(islands_app: &App, podcast: &Podcast) -> Result<Channel> {
     let podcast_uid = &podcast.uid;
-    let mut stmt = conn.prepare(
+    let mut stmt = islands_app.conn.prepare(
         "
         SELECT
             episode_uid,
@@ -80,7 +76,8 @@ pub fn build_rss_feed(conn: &Connection, podcast: &Podcast) -> Result<Channel> {
         })
         .collect::<Vec<Item>>();
 
-    let current_date = PRINTER.zoned_datetime_to_string(&ZonedDateTime::now().in_tz(SYSTEM_TZ)?)?;
+    let current_date = PRINTER
+        .zoned_datetime_to_string(&ZonedDateTime::now().in_tz(&islands_app.settings.system_tz)?)?;
     let channel = ChannelBuilder::default()
         .title(&podcast.title)
         .image(podcast.image.clone())
@@ -157,17 +154,20 @@ async fn reprocess_image(islands_app: &App, image: Image, podcast_uid: &String) 
     let r2_bucket_name = env::var("BUCKET_NAME").expect("R2 bucket name not set in .env");
     let r2_key = format!("{}/image.png", podcast_uid);
     // This is known/derivable already.
-    let new_image_url = format!("{}/{r2_key}", islands_app.settings.public_bucket_url);
+    let new_image_url = format!("{}/{r2_key}", islands_app.settings.public_bucket_root);
 
-    let image_exists = islands_app
-        .r2_client
-        .head_object()
-        .bucket(&r2_bucket_name)
-        .key(&r2_key)
-        .send()
-        .await
-        .is_ok();
-
+    let image_exists = if islands_app.settings.reprocess_images {
+        false
+    } else {
+        islands_app
+            .r2_client
+            .head_object()
+            .bucket(&r2_bucket_name)
+            .key(&r2_key)
+            .send()
+            .await
+            .is_ok()
+    };
     if image_exists {
         return Ok(Image {
             url: new_image_url,
@@ -192,12 +192,12 @@ async fn reprocess_image(islands_app: &App, image: Image, podcast_uid: &String) 
         .await
         .context("Failed to get bytes for podcast image")?;
 
-    let input_image_path = Path::new(LOCAL_INPUT_DIR).join("podcast_image.png");
-    std::fs::create_dir_all(LOCAL_INPUT_DIR)?;
+    let input_image_path = Path::new(&islands_app.settings.input_dir).join("podcast_image.png");
+    std::fs::create_dir_all(&islands_app.settings.input_dir)?;
     std::fs::write(&input_image_path, &bytes)?;
 
-    let output_image_path = Path::new(LOCAL_OUTPUT_DIR).join("podcast_image.png");
-    std::fs::create_dir_all(LOCAL_OUTPUT_DIR)?;
+    let output_image_path = Path::new(&islands_app.settings.output_dir).join("podcast_image.png");
+    std::fs::create_dir_all(&islands_app.settings.output_dir)?;
 
     let mut command = Command::new("ffmpeg");
     command

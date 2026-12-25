@@ -12,8 +12,16 @@ pub struct App {
 pub struct IslandsSettings {
     pub cleanup_local: bool,
     pub write_all_rss: bool,
+    pub reprocess_images: bool,
     pub r2_bucket_name: String,
-    pub public_bucket_url: String,
+    pub public_bucket_root: String,
+    pub tomls_dir: String,
+    pub input_dir: String,
+    pub output_dir: String,
+    pub model_override: Option<String>,
+    pub effort_override: Option<String>,
+    pub path_to_prompt_override: Option<String>,
+    pub system_tz: String,
 }
 
 pub struct EpisodeForProcessing {
@@ -36,6 +44,7 @@ pub enum EpisodeStatus {
     // Right now this is a big step because we don't write the llm results to disk
     Processed,
     Uploaded,
+    Deleted,
 }
 
 #[derive(Debug)]
@@ -59,6 +68,7 @@ impl std::fmt::Display for EpisodeStatus {
             Self::Downloaded => String::from("downloaded"),
             Self::Processed => String::from("processed"),
             Self::Uploaded => String::from("uploaded"),
+            Self::Deleted => String::from("deleted"),
         };
 
         f.write_str(&label)
