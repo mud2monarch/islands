@@ -3,6 +3,12 @@ rss_url = "https://omny.fm/shows/bloomberg-surveillance/playlists/podcast.rss"
 # Optional, inclusive kept.
 # The program does not guarantee fine-grained timezone treatment.
 start_date = 2026-12-11
+# Optional
+# Use with env variable CLEANUP_R2 = true to delete old episodes
+# of the podcast from object storage progressively.
+# This keeps {n} episodes (i.e., in this case, 15 episodes), which is typically 450 MB for 40-minute episodes.
+# This defaults to 15. A value of 0 means you keep all episodes in the podcast
+r2_retain = 15
 
 # Optional. Filter rules define items in the RSS feed to KEEP
 [filter]

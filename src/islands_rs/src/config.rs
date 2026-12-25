@@ -8,8 +8,7 @@ use serde::Deserialize;
 
 use crate::{
     database,
-    rss::Podcast,
-    types::{App, EpisodeForProcessing, EpisodeStatus},
+    types::{App, EpisodeForProcessing, EpisodeStatus, Podcast},
 };
 
 pub async fn get_episodes_from_toml(
@@ -208,7 +207,14 @@ fn filter_feed(feed: &Channel, filter: &Filter) -> Vec<Item> {
 pub struct PodcastConfig {
     pub rss_url: String,
     pub start_date: Option<toml::value::Datetime>,
+    // at ~30 MB for a 40 min episode, 15 episodes is ~450 MB per show
+    #[serde(default = "default_r2_retain")]
+    pub r2_retain: usize,
     pub filter: Option<Filter>,
+}
+
+fn default_r2_retain() -> usize {
+    15
 }
 
 impl PodcastConfig {
