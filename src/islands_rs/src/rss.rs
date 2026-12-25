@@ -1,14 +1,11 @@
 use crate::{
     PRINTER,
-    config::PodcastConfig,
-    database,
     types::{App, Podcast},
 };
-use anyhow::{Context, Result, bail};
-use aws_sdk_s3::primitives::ByteStream;
+use anyhow::Result;
 use jiff::ZonedDateTime;
-use rss::{Channel, ChannelBuilder, Enclosure, Image, Item, ItemBuilder};
-use std::{env, path::Path, process::Command};
+use rss::{Channel, ChannelBuilder, Enclosure, Item, ItemBuilder};
+use std::env;
 
 use crate::types::{EpisodeForRss, generate_episode_object_key};
 
