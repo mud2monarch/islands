@@ -1,2 +1,3 @@
 rss_url = "https://omny.fm/shows/wall-street-week/playlists/podcast.rss"
-start_date = 2026-12-10
+start_date = 2026-12-17
+keep = 5

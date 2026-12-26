@@ -48,9 +48,10 @@ pub fn build_rss_feed(islands_app: &App, podcast: &Podcast) -> Result<Channel> {
     let items = episodes
         .into_iter()
         .map(|episode| {
-            let r2_bucket_url =
-                env::var("BUCKET_ENDPOINT_URL").expect("R2 bucket url not set in .env");
-            let url = format!("{r2_bucket_url}/{}", episode.r2_key);
+            let url = format!(
+                "{}/{}",
+                islands_app.settings.public_bucket_root, episode.r2_key
+            );
             let length = if let Some(bytes_len) = episode.bytes_len {
                 bytes_len.to_string()
             } else {

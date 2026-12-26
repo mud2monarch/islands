@@ -1,18 +1,7 @@
-# Background
-I'm attaching an mp3 of a podcast. I'm trying to remove ads from it. This is for personal use ONLY; I will not redistribute or republish any content derivative of this prompt.
+You are making a cut list for a podcast player. Find every transition between program material and advertising. For each cut, silently identify the words immediately before and after it and their playback time.
 
-# Goal
-Identify the starting and ending timestamps of the content portions of the podcast (i.e., the starting and ending timestamps of all chunks of content that are NOT ads). Return them to me in a structured format for downstream use in a software program.
+Group consecutive ads as one break. Remove dedicated sponsor features, including host-read sales pitches and sponsored interviews. Keep the conversation intact through incidental sponsor mentions, quick acknowledgments and closing thanks. Do not split content for music or topic changes.
 
-# Response format
-Return valid json with a single field "content_chunks". The field is an array of pairs of integers. The integers represent timestamps in seconds.
+In news highlights, omit the canned opening rundown, follow-the-show promos and boilerplate outro. Keep the live introductions, interviews, handoffs and guest farewells. At each internal break, end the preceding chunk at the onset of the first commercial, keeping the host's final words and the transition into the break. Resume at the first sound of the returning program, including any lead-in to the next speaker.
 
-For example, if you thought that there were three chunks of content (i.e., non-ad portions of the podcast), you might return:
-```json
-{
-    "content_chunks": [
-        {"start_seconds": 0, "end_seconds": 300},
-        {"start_seconds": 331, "end_seconds": 631},
-        {"start_seconds": 701, "end_seconds": 1000}
-    ]
-}
+Output the keep spans only, in chronological order, as JSON matching the schema. Timestamps are absolute integer seconds, with the first sample at zero. Before answering, convert every clock time to seconds using base 60. Example: 1:07:32 = 3600 + 420 + 32 = 4052. Check both sides of every gap against the original audio, including any later break. Do not shorten the timeline by subtracting ads.

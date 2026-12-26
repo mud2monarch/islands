@@ -247,8 +247,8 @@ async fn main() -> Result<(), Error> {
 
 // TODO: it would be idiomatic for this to be a result?
 async fn initialize_islands() -> App {
-    env_logger::init();
     dotenvy::dotenv().ok();
+    env_logger::init();
 
     // Get env vars
     let r2_bucket_name = env::var("BUCKET_NAME").expect("R2 bucket name not set in .env");
@@ -337,6 +337,7 @@ fn env_bool(name: &str, default: bool) -> bool {
 
 async fn cleanup_r2(islands_app: &App, podcasts: Vec<Podcast>) -> anyhow::Result<()> {
     for podcast in podcasts {
+        info!("Cleaning up {}", podcast.title);
         if podcast.r2_retain == 0 {
             continue;
         }
@@ -400,7 +401,7 @@ async fn cleanup_r2(islands_app: &App, podcasts: Vec<Podcast>) -> anyhow::Result
             }
         })
         .filter(|object| {
-            match object.key.split(".").next() {
+            match Path::new(&object.key).extension().and_then(|ext| ext.to_str()) {
                 Some(extension) => {
                     if extension == "mp3" {
                         true
@@ -425,9 +426,11 @@ async fn cleanup_r2(islands_app: &App, podcasts: Vec<Podcast>) -> anyhow::Result
         });
 
         for discard in objects.iter().skip(podcast.r2_retain) {
+            info!("deleting {}.", discard.title);
             match islands_app
                 .r2_client
                 .delete_object()
+                .bucket(&islands_app.settings.r2_bucket_name)
                 .key(&discard.key)
                 .send()
                 .await

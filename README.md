@@ -20,5 +20,21 @@ Islands intelligently matches podcast mp3s against transcripts and reference cli
 - [x] check all date/time consistency
 - [x] Migrate chrono to jiff
 - [x] Collect Podcasts efficiently
-- [ ] Think about cleanup of R2 storage... 15 items per podcast?
-- [ ] Add ad hoc runner
+- [x] Think about cleanup of R2 storage... 15 items per podcast?
+- [x] Add ad hoc runner
+- [x] Fix prompt consistency
+- [ ] Add better logging
+
+# More AI
+```
+i'm struggling with the inconsistency here. can you use the test harness to iterate until on a v3 prompt + model + effort combination?
+
+Goal: we have a new prompt "dec-25-v3_0.txt" that consistently parses content chunks. "Consistently" means it identifies content chunk boundaries +/- 5 seconds and does NOT have major failures that cut a content chunk up or leave the bulk of an ad in.
+
+Process: Keep editing [@dec-25-v3_0.txt](file:///Users/zwong/repos/islands/src/prompt_testing/prompts/dec-25-v3_0.txt) and testing combinations of prompt + model + effort until you find it. You can use the new Helium model if you think that'll work better than Flash. Try at least 5 prompts with Flash or Helium before moving up to Neon or Carbon or Argon (I can't keep the models straight anymore).
+
+My priority is accuracy/consistency then cost.
+
+I've topped up my openrouter key with $30. keep going until you achieve consistency. any questions?
+```
+cost $9. 6.3 Astra high.

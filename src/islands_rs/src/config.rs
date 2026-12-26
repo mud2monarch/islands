@@ -208,7 +208,7 @@ pub struct PodcastConfig {
     pub rss_url: String,
     pub start_date: Option<toml::value::Datetime>,
     // at ~30 MB for a 40 min episode, 15 episodes is ~450 MB per show
-    #[serde(default = "default_r2_retain")]
+    #[serde(rename = "keep", default = "default_r2_retain")]
     pub r2_retain: usize,
     pub filter: Option<Filter>,
 }

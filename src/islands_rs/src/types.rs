@@ -4,7 +4,7 @@ use crate::{config::PodcastConfig, database::create_podcast_uid};
 use anyhow::{Context, Result, bail};
 use aws_sdk_s3::primitives::ByteStream;
 use jiff::ZonedDateTime;
-use log::error;
+use log::{error, info};
 use rss::{Channel, Image};
 
 pub struct App {
@@ -104,6 +104,7 @@ impl Podcast {
 /// Function to download the podcast image, add a red border, upload to R2
 /// and use that image for the modified podcast instead.
 async fn reprocess_image(islands_app: &App, image: Image, podcast_uid: &String) -> Result<Image> {
+    info!("Processing image for {podcast_uid}.");
     let r2_bucket_name = env::var("BUCKET_NAME").expect("R2 bucket name not set in .env");
     let r2_key = format!("{}/image.png", podcast_uid);
     // This is known/derivable already.
@@ -189,6 +190,7 @@ async fn reprocess_image(islands_app: &App, image: Image, podcast_uid: &String) 
         std::fs::remove_file(input_image_path)?;
         std::fs::remove_file(output_image_path)?;
     }
+    info!("uploaded image to {new_image_url}.");
 
     Ok(Image {
         url: new_image_url,
