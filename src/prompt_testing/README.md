@@ -1,9 +1,17 @@
 # Prompt testing
 
-This short script makes Openrouter API calls to pass in base64-encoded audio and has a small orchestrator for running multiple tests of different prompt, model, and effort level combinations.
+1. Add MP3s to `examples/`, or set `EPISODE_URLS` in `main.py` to map filenames to direct MP3 URLs. Existing files are reused.
+2. Put prompt text in `prompts/*.txt`. The default runs `dec-25-v3_0.txt` against every MP3. Set `PROMPT_FILES` or `EPISODE_FILES` to select files, or use `()` to include all matching files.
+3. Set the model, reasoning effort, and repetition count in `TEST_CONFIGS`. Keep `OPENROUTER_API_KEY` in `.env` or in the environment.
+4. From this directory, run `uv run main.py`.
 
-## Usage
-Add a `.env` file with an `OPENROUTER_API_KEY` then run `uv run main.py`.
+The script prints the model's raw JSON followed by the same chunks in `HH:MM:SS` and appends the raw JSON for each successful result to `results.csv`; each row includes the episode filename, prompt filename, model, reasoning effort, and run number. Compare the JSON with `correct_answer.txt` by hand.
+
+The script submits every episode, prompt, and model combination due in a round before submitting the next round. Up to `MAX_IN_FLIGHT` requests can overlap, including across rounds. Results are written as requests finish. Lower `MAX_IN_FLIGHT` in `main.py` if you encounter rate limits or high memory use with large MP3s.
+
+The script prints each query's cost in OpenRouter credits and cached input tokens when reported, then prints the total reported cost. The CSV stores those values alongside the raw JSON. OpenRouter response caching is disabled for these requests. Providers can still cache input tokens.
+
+The [December 25 v3 comparison](prompts/dec-25-v3/README.md) includes all six prompts, the reference timestamps, and 190 scored responses.
 
 ## Try 1
 

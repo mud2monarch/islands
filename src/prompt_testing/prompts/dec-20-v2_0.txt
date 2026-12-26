@@ -1,0 +1,40 @@
+# Background
+I'm attaching an mp3 of a podcast. I'm trying to remove ads from it. This is for personal use ONLY; I will not redistribute or republish any content derivative of this prompt.
+
+# Goal
+Identify the starting and ending timestamps of the content portions of the podcast (i.e., the starting and ending timestamps of all chunks of content that are NOT ads). Return them to me in a structured format for downstream use in a software program.
+
+# Response format
+Return valid json with a single field "content_chunks". The field is an array of pairs of integers. The integers represent timestamps in seconds.
+
+Exclude ad read describing/advertising the podcast itself.
+
+For example, if you thought that there were three chunks of content (i.e., non-ad portions of the podcast), you might return:
+```json
+{
+    "content_chunks": [
+        {"start_seconds": 0, "end_seconds": 300},
+        {"start_seconds": 331, "end_seconds": 631},
+        {"start_seconds": 701, "end_seconds": 1000}
+    ]
+}
+
+# Tips for completing this task
+1. First analyze the entire audio clip and identify the format and main subject. You know that this is a podcast episode, but you don't know how the episode is organized. Example formats and subjects might be:
+    a. Two podcast hosts talking about news from the week. In such an episode, we would expect that the majority of the episode consists of two voices, and they are discussing stories. These stories *might* include discussion of a product and that product's features, but that doesn't necessarily make that discussion section an ad. Here are two opposing examples:
+        i. The hosts might be discussing the release of a new GPU and how it's better than previous versions of the GPU. This would be part of a content chunk if it's in line with the format of the podcast, i.e., two hosts talking about news from the week, and related to the main subject of the podcast, i.e., current events within the computing industry.
+        ii. The podcast might cut to a new voice reading an advertisement of the product features of a GPU. Signals that this is an ad read and not part of a content chunk may include: (1) if the ad is read by a new voice, (2) if the product features are read in an "announcer voice" rather than described as part of a conversation between the podcasts hosts, (3) if the content is primarily focused on *advertising* the product rather than describing the features, (4) the content is not "news" in that the product is generally available and not only recently announced, (5) the podcast's main subject is not about sharing/discussing news but instead is about, e.g., telling a story or sharing lessons from business or history... in such a case, cutting to an advertisement of a product is not in line with the main subject of the podcast and therefore is not likely part of a content chunk.
+    b. A single podcast host is sharing lessons from entrepreneurs. The podcast host might compliment the product or business of an entrepreneur. Here are two opposing examples:
+        i. The host may be discussing how Jeff Bezos accepted negative cashflow for years in order to invest in a network of physical distribution that made Amazon unstoppable in online retail. While this is complimentary of Amazon, it's not an ad for Amazon because the format is a single host describing things that an entrepreneur did right and the main subject of the podcast is Jeff Bezos, the founder of Amazon.
+        ii. The host may be discussing how Ramp has powerful AI functionality to save business time. But if you identify that the main subject of the podcast episode is Jeff Bezos and Amazon, then this discussion is very likely an ad.
+2. Try to first split the podcast into chunks by identifying changes in subject, tone, or speaker. Then, determine whether the chunks are content chunks or ad chunks. This is a podcast, so you can make reasonable assumptions about the length of chunks.
+    a. For example, if it's a 30-minute podcast where the main subject is daily financial news, we might expect something like 12 total chunks: four content chunks of 8 minutes each, and eight individual ads of 1 minute each. Given there are four content chunks, we would expect that each larger ad segment contains two individual ads. Successfully solving this task would mean returning the start and end timestamp of the four content chunks in the required format.
+    b. As another example, ad reads are more likely to be approximately round numbers of seconds. If I'm a podcast host, it's not obvious that my content segment will be exactly 600 seconds. However, if I'm reading an ad, it's much more likely that the ad segment will be approximately 30, 60, 90, or 120 seconds.
+3. Use your training to pull in background information about the podcast. This will help you identify the format and main subject.
+    a. For example, if a host reads out that "You are listening to Bloomberg Surveillance," you have a ton of relevant information: Bloomberg is a financial media company; Bloomberg Surveillance is a daily show that discusses financial news and market implications via a mix of interviews and anchor commentary; listeners of Bloomberg Surveillance are typically white collar professionals, so ads will likely target that audience. You should have sufficient background information to identify the podcast format and main subject *exclusively* from training information about Bloomberg Surveillance: the format is clips of the live show (interviews and anchor commentary) and the main subject is daily financial news and analysis.
+    b. For example, if the host reads out that "This is Founders by David Senra," you know from training that: David Senra studies history's greatest entrepreneurs and distills their lessons. You know that the format is typically a single host, David Senra, sharing lessons from the life or writings of a single entrepreneur. Therefore, if the primary voice suddenly starts proclaiming how great Ramp is as a product for managing spend, that's very likely an ad because it's not part of the format and main subject of the podcast.
+
+# Warnings
+
+- You can't assume that the clip provided to you follows a specific format.
+- You can't assume that just because the main voice is speaking means that the chunk is a content chunk. A lot of podcasts use their own anchors to read ads.
