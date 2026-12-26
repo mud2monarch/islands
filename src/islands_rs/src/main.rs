@@ -13,7 +13,7 @@ use crate::rss::build_rss_feed;
 use crate::types::{
     App, EpisodeForProcessing, EpisodeStatus, IslandsSettings, Podcast, generate_episode_object_key,
 };
-use anyhow::{Context, Error, Result};
+use anyhow::{Context, Error, Result, bail};
 use aws_sdk_s3::primitives::ByteStream;
 use jiff::fmt::rfc2822::DateTimePrinter;
 use jiff::{Timestamp, ZonedDateTime};
@@ -44,6 +44,28 @@ async fn main() -> Result<(), Error> {
         }
 
         tomls.push(path);
+    }
+
+    // Support for `adhoc` mode: target a single TOML
+    // Use like `islands adhoc tomls/podcast.toml`
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    match args.as_slice() {
+        [] => {}
+        [command, target] => {
+            if command == "adhoc" {
+                let target_path = Path::new(target);
+                tomls.retain(|path| path == &target_path);
+
+                if tomls.is_empty() {
+                    bail!("Couldn't find toml at {}", target_path.display());
+                }
+            } else {
+                warn!("didn't recognize passed command: {command}.")
+            }
+        }
+        _ => anyhow::bail!(
+            "Unsupported arguments passed to islands. Did you mean to use environment variables?"
+        ),
     }
 
     let mut episodes: Vec<EpisodeForProcessing> = Vec::new();
