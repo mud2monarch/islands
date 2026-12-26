@@ -2,8 +2,9 @@
 Islands intelligently matches podcast mp3s against transcripts and reference clips and re-exports ad-free audio for personal use.
 
 > [!IMPORTANT]
-> The Python version works fully, but it's not very robust. See [Rewriting Islands](https://zachrwong.info/writing/rewriting-islands/).
-> Rewrite is in-progress in `src/islands_rs`.
+> ~~The Python version works fully, but it's not very robust.~~ See [Rewriting Islands](https://zachrwong.info/writing/rewriting-islands/).
+> ~~Rewrite is in-progress in `src/islands_rs`.~~
+> As of Christmas Day 2026: this works fully in Rust and is v2 feature complete! Yay!!
 
 # To Do
 - [x] Add SQLite state
