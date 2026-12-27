@@ -25,6 +25,10 @@ Islands intelligently matches podcast mp3s against transcripts and reference cli
 - [x] Add ad hoc runner
 - [x] Fix prompt consistency
 - [ ] Add better logging
+- [x] Add dry run
+- [x] Bug: we delete episodes from Cloudflare after they've already been written in the RSS feed
+- [ ] Bug: changing the TOML does not change the RSS feed or update past state
+- [ ] Bug: dry run does not report episode deletions
 
 # More AI
 ```
