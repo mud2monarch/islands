@@ -1,4 +1,8 @@
-use std::{env, path::Path, process::Command};
+use std::{
+    env,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 use crate::{config::PodcastConfig, database::create_podcast_uid};
 use anyhow::{Context, Result, bail};
@@ -14,9 +18,15 @@ pub struct App {
     pub r2_client: aws_sdk_s3::Client,
 }
 
+pub enum RunMode {
+    Normal,
+    Dry,
+    Adhoc(PathBuf),
+}
+
 pub struct IslandsSettings {
     pub cleanup_local: bool,
-    pub cleanup_r2: bool,
+    pub cleanup_object_storage: bool,
     pub write_all_rss: bool,
     pub reprocess_images: bool,
     pub r2_bucket_name: String,
@@ -28,6 +38,7 @@ pub struct IslandsSettings {
     pub effort_override: Option<String>,
     pub path_to_prompt_override: Option<String>,
     pub system_tz: String,
+    pub run_mode: RunMode,
 }
 
 pub struct EpisodeForProcessing {
@@ -73,18 +84,24 @@ impl Podcast {
 
         // Here we want to modify the Image and re-save it
         let image = if let Some(image) = channel.image() {
-            match reprocess_image(islands_app, image.clone(), &podcast_unique_id).await {
-                Ok(image) => Some(image),
-                Err(e) => {
-                    error!("Failed to reprocess image with error: {:#}", e);
-                    Some(image.clone())
-                }
+            match islands_app.settings.run_mode {
+                RunMode::Dry => Some(image.clone()),
+                _ => match reprocess_image(islands_app, image.clone(), &podcast_unique_id).await {
+                    Ok(image) => Some(image),
+                    Err(e) => {
+                        error!("Failed to reprocess image with error: {:#}", e);
+                        Some(image.clone())
+                    }
+                },
             }
         } else {
             None
         };
 
-        create_podcast_uid(&islands_app.conn, &podcast_unique_id, &title)?;
+        match islands_app.settings.run_mode {
+            RunMode::Dry => {}
+            _ => create_podcast_uid(&islands_app.conn, &podcast_unique_id, &title)?,
+        }
 
         let podcast = Podcast {
             title,
@@ -105,7 +122,8 @@ impl Podcast {
 /// and use that image for the modified podcast instead.
 async fn reprocess_image(islands_app: &App, image: Image, podcast_uid: &String) -> Result<Image> {
     info!("Processing image for {podcast_uid}.");
-    let r2_bucket_name = env::var("BUCKET_NAME").expect("R2 bucket name not set in .env");
+    let r2_bucket_name =
+        env::var("BUCKET_NAME").expect("Object storage bucket name not set in .env");
     let r2_key = format!("{}/image.png", podcast_uid);
     // This is known/derivable already.
     let new_image_url = format!("{}/{r2_key}", islands_app.settings.public_bucket_root);

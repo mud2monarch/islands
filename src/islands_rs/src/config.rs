@@ -8,7 +8,7 @@ use serde::Deserialize;
 
 use crate::{
     database,
-    types::{App, EpisodeForProcessing, EpisodeStatus, Podcast},
+    types::{App, EpisodeForProcessing, EpisodeStatus, Podcast, RunMode},
 };
 
 pub async fn get_episodes_from_toml(
@@ -122,7 +122,10 @@ pub async fn get_episodes_from_toml(
             episode_status: EpisodeStatus::Parsed,
         };
 
-        database::create_episode(&islands_app.conn, &episode)?;
+        match islands_app.settings.run_mode {
+            RunMode::Dry => {}
+            _ => database::create_episode(&islands_app.conn, &episode)?,
+        }
 
         episodes.push(episode);
     }

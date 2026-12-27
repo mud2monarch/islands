@@ -5,7 +5,6 @@ use crate::{
 use anyhow::Result;
 use jiff::ZonedDateTime;
 use rss::{Channel, ChannelBuilder, Enclosure, Item, ItemBuilder};
-use std::env;
 
 use crate::types::{EpisodeForRss, generate_episode_object_key};
 

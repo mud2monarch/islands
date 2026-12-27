@@ -104,7 +104,7 @@ pub fn mark_episode_uploaded(
     Ok(())
 }
 
-pub fn get_all_uploaded_episodes(conn: &Connection) -> Result<HashSet<String>, rusqlite::Error> {
+pub fn get_all_completed_episodes(conn: &Connection) -> Result<HashSet<String>, rusqlite::Error> {
     let mut episodes = HashSet::new();
     let mut stmt = conn.prepare(
         "

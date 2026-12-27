@@ -5,13 +5,14 @@ mod rss;
 mod types;
 use crate::config::get_episodes_from_toml;
 use crate::database::{
-    get_all_uploaded_episodes, get_podcast_title_from_uid, get_podcast_uid_map, init_db,
-    mark_episode_uploaded, update_episode_status,
+    get_all_completed_episodes, get_podcast_uid_map, init_db, mark_episode_uploaded,
+    update_episode_status,
 };
 use crate::processing::{get_content_chunks, get_ffmpeg_command_from_chunks};
 use crate::rss::build_rss_feed;
 use crate::types::{
-    App, EpisodeForProcessing, EpisodeStatus, IslandsSettings, Podcast, generate_episode_object_key,
+    App, EpisodeForProcessing, EpisodeStatus, IslandsSettings, Podcast, RunMode,
+    generate_episode_object_key,
 };
 use anyhow::{Context, Error, Result, bail};
 use aws_sdk_s3::primitives::ByteStream;
@@ -21,17 +22,17 @@ use log::{debug, error, info, warn};
 use rusqlite::Connection;
 use std::collections::HashMap;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::{env, fs};
 
 pub(crate) const PRINTER: DateTimePrinter = DateTimePrinter::new();
 
 #[tokio::main]
 async fn main() -> Result<(), Error> {
-    let islands_app = initialize_islands().await;
+    let islands_app = initialize_islands().await?;
 
     init_db(&islands_app.conn)?;
-    let uploaded_episode_keys = get_all_uploaded_episodes(&islands_app.conn)?;
+    let uploaded_episode_keys = get_all_completed_episodes(&islands_app.conn)?;
 
     // Get all podcast TOMLs and parse them
     let mut tomls = Vec::new();
@@ -46,26 +47,17 @@ async fn main() -> Result<(), Error> {
         tomls.push(path);
     }
 
-    // Support for `adhoc` mode: target a single TOML
-    // Use like `islands adhoc tomls/podcast.toml`
-    let args: Vec<_> = std::env::args().skip(1).collect();
-    match args.as_slice() {
-        [] => {}
-        [command, target] => {
-            if command == "adhoc" {
-                let target_path = Path::new(target);
-                tomls.retain(|path| path == &target_path);
-
-                if tomls.is_empty() {
-                    bail!("Couldn't find toml at {}", target_path.display());
-                }
-            } else {
-                warn!("didn't recognize passed command: {command}.")
-            }
+    match &islands_app.settings.run_mode {
+        RunMode::Adhoc(target_path) => {
+            tomls.retain(|path| path == target_path);
+            if tomls.is_empty() {
+                bail!(
+                    "Ran in dry mode but couldn't find toml at {}",
+                    target_path.display()
+                );
+            };
         }
-        _ => anyhow::bail!(
-            "Unsupported arguments passed to islands. Did you mean to use environment variables?"
-        ),
+        _ => {}
     }
 
     let mut episodes: Vec<EpisodeForProcessing> = Vec::new();
@@ -92,6 +84,21 @@ async fn main() -> Result<(), Error> {
         let key = generate_episode_object_key(&episode.podcast.uid, &episode.episode_uid);
         !uploaded_episode_keys.contains(&key)
     });
+
+    match islands_app.settings.run_mode {
+        RunMode::Dry => {
+            for item in episodes {
+                println!("===== Results of Dry Run =====");
+                println!(
+                    "From podcast {} would have processed episode '{}'",
+                    item.podcast.title, item.rich_title
+                );
+            }
+            return Ok(());
+        }
+        _ => {}
+    }
+
     for item in &mut episodes {
         info!("Processing episode {}", item.rich_title);
         if !podcasts.contains_key(&item.podcast.uid) {
@@ -187,9 +194,19 @@ async fn main() -> Result<(), Error> {
         }
 
         info!(
-            "Successfully saved podcast {} to R2 at {}",
+            "Successfully saved podcast {} to object storage at {}",
             item.rich_title, object_key,
         );
+    }
+
+    // Cleanup r2
+    // I think this is logically correct but maybe not the best user experience?
+    // But actually I do think this is fine and atomic because at this point we have uploaded everything
+    // And when we build rss feed it reads from sqlite db, not from anything in-memory
+    // So if the program exited after this step we could re-run it and we'd still have the feed as we want it
+    if islands_app.settings.cleanup_object_storage {
+        let podcasts: Vec<Podcast> = podcasts.clone().into_values().collect();
+        cleanup_r2(&islands_app, podcasts).await?;
     }
 
     for (_, podcast) in &podcasts {
@@ -197,8 +214,8 @@ async fn main() -> Result<(), Error> {
         let mut xml = Vec::new();
         channel.pretty_write_to(&mut xml, b' ', 2)?;
 
-        let raw_title = get_podcast_title_from_uid(&islands_app.conn, &podcast.uid)?;
-        let slug = raw_title
+        let slug = podcast
+            .title
             .split_whitespace()
             .take(5)
             .map(|word| {
@@ -218,7 +235,7 @@ async fn main() -> Result<(), Error> {
             .send()
             .await?;
 
-        info!("Wrote RSS feed to R2 at {filename}");
+        info!("Wrote RSS feed to object storage at {filename}");
     }
 
     // write podcast map
@@ -236,27 +253,21 @@ async fn main() -> Result<(), Error> {
         .send()
         .await?;
 
-    // Cleanup r2
-    if islands_app.settings.cleanup_r2 {
-        let podcasts: Vec<Podcast> = podcasts.into_values().collect();
-        cleanup_r2(&islands_app, podcasts).await?;
-    }
-
     Ok(())
 }
 
-// TODO: it would be idiomatic for this to be a result?
-async fn initialize_islands() -> App {
+async fn initialize_islands() -> Result<App> {
     dotenvy::dotenv().ok();
     env_logger::init();
 
     // Get env vars
-    let r2_bucket_name = env::var("BUCKET_NAME").expect("R2 bucket name not set in .env");
+    let r2_bucket_name =
+        env::var("BUCKET_NAME").expect("Object storage bucket name not set in .env");
     let public_bucket_root =
         env::var("PUBLIC_BUCKET_ROOT").expect("Public bucket root not set in .env");
 
     let cleanup_local = env_bool("CLEANUP_LOCAL", true);
-    let cleanup_r2 = env_bool("CLEANUP_R2", true);
+    let cleanup_object_storage = env_bool("CLEANUP_OBJECT_STORAGE", true);
     let write_all_rss = env_bool("WRITE_ALL_RSS", false);
     let reprocess_images = env_bool("REPROCESS_IMAGES", false);
     let tomls_dir = env::var("TOMLS_DIR").unwrap_or(String::from("tomls/"));
@@ -276,11 +287,12 @@ async fn initialize_islands() -> App {
         .timeout(std::time::Duration::from_secs(15 * 60))
         .build()
         .expect("Failed to build Reqwest HTTP Client");
-    let r2_bucket_url = env::var("BUCKET_ENDPOINT_URL").expect("R2 bucket url not set in .env");
+    let r2_bucket_url =
+        env::var("BUCKET_ENDPOINT_URL").expect("Object storage bucket URL not set in .env");
     let r2_access_key_id =
-        env::var("ACCESS_KEY_ID").expect("Cloudflare Access Key ID not set in .env");
+        env::var("ACCESS_KEY_ID").expect("Object storage access key ID not set in .env");
     let r2_secret_access_key =
-        env::var("SECRET_ACCESS_KEY").expect("Cloudflare secret access key not set in .env");
+        env::var("SECRET_ACCESS_KEY").expect("Object storage secret access key not set in .env");
     let r2_config = aws_config::from_env()
         .endpoint_url(r2_bucket_url)
         .credentials_provider(aws_sdk_s3::config::Credentials::new(
@@ -295,10 +307,35 @@ async fn initialize_islands() -> App {
         .await;
     let r2_client = aws_sdk_s3::Client::new(&r2_config);
 
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    let run_mode: RunMode = match args.as_slice() {
+        [] => RunMode::Normal,
+        [command, target] => {
+            if command == "adhoc" {
+                let target_path = PathBuf::from(target);
+                RunMode::Adhoc(target_path)
+            } else {
+                warn!("didn't recognize passed commands: {command} {target}.");
+                RunMode::Normal
+            }
+        }
+        [command] => {
+            if command == "dry" {
+                RunMode::Dry
+            } else {
+                warn!("didn't recognize passed command: {command}.");
+                RunMode::Normal
+            }
+        }
+        _ => anyhow::bail!(
+            "Unsupported arguments passed to islands. Did you mean to use environment variables?"
+        ),
+    };
+
     let islands_app = App {
         settings: IslandsSettings {
             cleanup_local,
-            cleanup_r2,
+            cleanup_object_storage,
             write_all_rss,
             reprocess_images,
             r2_bucket_name,
@@ -310,13 +347,14 @@ async fn initialize_islands() -> App {
             effort_override,
             path_to_prompt_override,
             system_tz,
+            run_mode,
         },
         conn,
         http_client,
         r2_client,
     };
 
-    islands_app
+    Ok(islands_app)
 }
 
 /// Small helper to look for env setting or fallback to default.
@@ -396,7 +434,7 @@ async fn cleanup_r2(islands_app: &App, podcasts: Vec<Podcast>) -> anyhow::Result
         .filter_map(|result| match result {
             Ok(obj) => Some(obj),
             Err(e) => {
-                warn!("Skipping episode during R2 cleanup due to error. {e:#}");
+                warn!("Skipping episode during object storage cleanup due to error. {e:#}");
                 None
             }
         })
@@ -435,7 +473,19 @@ async fn cleanup_r2(islands_app: &App, podcasts: Vec<Podcast>) -> anyhow::Result
                 .send()
                 .await
             {
-                Ok(_) => info!("Cleaned up {} from r2.", discard.key),
+                Ok(_) => {
+                    info!("Cleaned up {} from object storage.", discard.key);
+                    let episode_uid = Path::new(&discard.key)
+                        .file_prefix()
+                        .and_then(|pref| pref.to_str())
+                        .expect("built key from podcast_uid/episode_uid.mp3 with helper function.");
+
+                    update_episode_status(
+                        &islands_app.conn,
+                        &EpisodeStatus::Deleted,
+                        &episode_uid,
+                    )?;
+                }
                 Err(e) => {
                     error!(
                         "Tried to delete {} but failed with error. {e:#}.",
