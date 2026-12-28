@@ -12,7 +12,7 @@ use std::{env, path::Path};
 use crate::types::App;
 
 const RESPONSES_API: &str = "https://openrouter.ai/api/v1/responses";
-const MODEL: &str = "google/gemini-helium";
+const MODEL: &str = "google/gemini-helium:floor";
 const EFFORT: &str = "high";
 const PATH_TO_PROMPT: &str = "src/islands_llm_prompt.txt";
 const PATH_TO_LLM_SCHEMA: &str = "src/islands_llm_schema.json";
